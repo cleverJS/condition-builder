@@ -43,7 +43,7 @@ export class ConditionBuilder<TSchema = Record<string, any>> {
       const cloned = deepClone(initialCondition)
       normalizeConditionOperators(cloned)
       validateCondition(cloned)
-      this.#root = isConditionGroup(cloned) ? cloned : { $and: [cloned] }
+      this.#root = isConditionGroup(cloned) && !cloned.$or ? cloned : { $and: [cloned] }
     } else {
       this.#root = { $and: [] }
     }

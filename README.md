@@ -36,7 +36,7 @@ pnpm install @mikro-orm/core
 
 ## Quick Start
 
-All top-level `.where()` calls are combined with AND logic. Use `.orGroup()` when you need OR.
+All top-level `.where()` calls are combined with AND logic. Use `.orGroup()` when you need OR. This also holds for a builder made by `from()` or by a deserializer: `.where()` narrows the existing condition, even when that condition is an `$or` group.
 
 ### Fluent API
 ```typescript

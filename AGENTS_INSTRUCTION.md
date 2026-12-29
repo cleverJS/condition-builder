@@ -22,7 +22,7 @@ const condition = ConditionBuilder.create()
   .build()
 ```
 
-All top-level `.where()` calls are combined with AND logic. Use `.orGroup()` for OR.
+All top-level `.where()` calls are combined with AND logic. Use `.orGroup()` for OR. The same holds after `from()` or a deserializer: `.where()` narrows the existing condition, even when it is an `$or` group.
 
 ### Direct Operator Shorthand
 
