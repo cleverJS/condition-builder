@@ -226,7 +226,9 @@ const users = await em.find(User, where)
 MikroORM operator mapping notes:
 - `$between` → `{ $gte: start, $lte: end }`
 - `$notbetween` → `{ $or: [{ $lt: start }, { $gt: end }] }`
-- `$notlike` → `{ $not: { $like: value } }`
+- `$notlike` → `{ $not: { field: { $like: value } } }`
+- `$notlike` throws for a pattern with a backslash (escaped text) or `[`: use the Knex or Kysely adapter, and write a literal `[` as `\[`
+- `$ilike` and `$notilike` need a database with `ILIKE` (PostgreSQL). The Kendo text operators give these two, so through this adapter they work only there
 - `$isnull` → `{ field: null }`
 
 ### Kendo Filter Adapter (Deserializer)

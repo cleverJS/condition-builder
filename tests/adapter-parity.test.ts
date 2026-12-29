@@ -208,6 +208,6 @@ describe('Adapter parity: MikroORM serialization shapes', () => {
   })
 
   it('should serialize $notilike as a negated $ilike', () => {
-    expect(mikro.serialize({ field: 'name', op: '$notilike', value: '%x%' })).toEqual({ name: { $not: { $ilike: '%x%' } } })
+    expect(mikro.serialize({ field: 'name', op: '$notilike', value: '%x%' })).toEqual({ $not: { name: { $ilike: '%x%' } } })
   })
 })

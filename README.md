@@ -439,7 +439,9 @@ const users = await em.find(User, where)
 **Operator mapping notes:**
 - `$between` is converted to `{ $gte: start, $lte: end }`
 - `$notbetween` is converted to `{ $or: [{ $lt: start }, { $gt: end }] }`
-- `$notlike` is converted to `{ $not: { $like: value } }`
+- `$notlike` is converted to `{ $not: { field: { $like: value } } }`
+- `$notlike` throws for a pattern with a backslash or `[`, so also for escaped text. MikroORM sends no `ESCAPE` clause, databases read these characters differently, and the filter could match almost every row. Use the Knex or Kysely adapter for such a condition, and write a literal `[` as `\[`: SQL Server reads `[...]` as a character class, and `escapeLikeValue()` leaves `[` as it is
+- `$ilike` and `$notilike` need a database with `ILIKE` (PostgreSQL). The Kendo text operators give these two, so through this adapter they work only there
 - `$isnull` is converted to `{ field: null }`
 
 `@mikro-orm/core` is an optional peer dependency.

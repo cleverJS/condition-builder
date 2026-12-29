@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { ConditionBuilder, ConditionGroup, MikroOrmConditionAdapter } from '../src'
+import { Condition, ConditionBuilder, ConditionGroup, escapeLikeValue, MikroOrmConditionAdapter } from '../src'
 
 describe('MikroOrmAdapter', () => {
   const adapter = new MikroOrmConditionAdapter()
@@ -64,9 +64,28 @@ describe('MikroOrmAdapter', () => {
 
     const result = adapter.serialize(condition)
     expect(result).toEqual({
-      $and: [{ email: { $like: '%@example.com' } }, { name: { $ilike: '%john%' } }, { title: { $not: { $like: '%test%' } } }],
+      $and: [{ email: { $like: '%@example.com' } }, { name: { $ilike: '%john%' } }, { $not: { title: { $like: '%test%' } } }],
     })
   })
+
+  it.each([`%${escapeLikeValue('100%')}%`, '%[draft]%'])('refuses $notlike with %s, which databases read differently', (value) => {
+    expect(() => adapter.serialize({ field: 'title', op: '$notlike', value })).toThrow(
+      "field 'title': operator $notlike does not support '\\' or '[' in the pattern"
+    )
+  })
+
+  it('keeps an escaped $notilike, because only PostgreSQL has ILIKE and it reads the escape', () => {
+    expect(adapter.serialize({ field: 'title', op: '$notilike', value: '%[100\\%]%' })).toEqual({ $not: { title: { $ilike: '%[100\\%]%' } } })
+  })
+
+  it.each(['$notlike', '$notilike'].flatMap((op) => [undefined, null, 5, {}].map((value) => ({ op, value }))))(
+    'refuses $op with $value as a pattern',
+    ({ op, value }) => {
+      expect(() => adapter.serialize({ field: 'title', op, value } as unknown as Condition)).toThrow(
+        `field 'title': operator ${op} needs a string pattern`
+      )
+    }
+  )
 
   it('converts between operator to gte/lte', () => {
     const condition: ConditionGroup = {
