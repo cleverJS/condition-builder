@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { AdapterType, ConditionAdapterRegistry, KendoFilterAdapter } from '../src/adapters'
+import { AdapterType, ConditionAdapterRegistry, KendoFilter, KendoFilterAdapter } from '../src/adapters'
 
 describe('KendoFilterAdapter', () => {
   const adapter = new KendoFilterAdapter()
@@ -491,6 +491,46 @@ describe('KendoFilterAdapter', () => {
       }
 
       expect(() => adapter.deserialize(kendoFilter)).toThrow('Unsupported Kendo operator: unsupported')
+    })
+
+    const TEXT_OPERATORS = ['contains', 'doesnotcontain', 'startswith', 'endswith', 'doesnotstartwith', 'doesnotendwith'] as const
+
+    for (const operator of TEXT_OPERATORS) {
+      const message = `Kendo '${operator}' filter for field 'name' requires a value`
+
+      it(`throws when ${operator} has no value`, () => {
+        expect(() => adapter.deserialize({ field: 'name', operator } as KendoFilter)).toThrow(message)
+        expect(() => adapter.deserialize({ field: 'name', operator, value: undefined })).toThrow(message)
+      })
+
+      it(`throws when ${operator} has a null value`, () => {
+        expect(() => adapter.deserialize({ field: 'name', operator, value: null })).toThrow(message)
+      })
+
+      it(`throws when ${operator} has no value inside a composite filter`, () => {
+        const filter: KendoFilter = {
+          logic: 'and',
+          filters: [
+            { field: 'id', operator: 'eq', value: 1 },
+            { field: 'name', operator, value: null },
+          ],
+        }
+        expect(() => adapter.deserialize(filter)).toThrow(message)
+      })
+
+      for (const value of [{}, { a: 1 }, [], ['abc'], [null], new Date(0)]) {
+        it(`throws when ${operator} gets ${JSON.stringify(value)}`, () => {
+          expect(() => adapter.deserialize({ field: 'name', operator, value })).toThrow(message)
+        })
+      }
+    }
+
+    it('keeps text filters with an empty string, zero and false', () => {
+      const pattern = (value: unknown) => adapter.deserialize({ field: 'name', operator: 'contains', value }).build()
+
+      expect(pattern('')).toEqual({ field: 'name', op: '$ilike', value: '%%' })
+      expect(pattern(0)).toEqual({ field: 'name', op: '$ilike', value: '%0%' })
+      expect(pattern(false)).toEqual({ field: 'name', op: '$ilike', value: '%false%' })
     })
   })
 

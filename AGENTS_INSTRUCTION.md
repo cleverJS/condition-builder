@@ -284,6 +284,8 @@ Kendo operator mapping:
 | `isnullorempty` | `$or` group | `$isnull` OR `$eq ''` |
 | `isnotnullorempty` | `$and` group | `$notnull` AND `$ne ''` |
 
+An operator that needs a value throws when the value is missing. Of these operators, only `eq` and `neq` accept `null`. Only `in` accepts an array, and none accepts a plain object.
+
 Pattern values are automatically escaped (`%`, `_`, `\` characters).
 
 ## Field Mapping

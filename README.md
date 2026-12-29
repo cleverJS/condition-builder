@@ -514,6 +514,8 @@ const condition = builder.build()
 | `isnullorempty` | `$or` group | `$isnull` OR `$eq ''` |
 | `isnotnullorempty` | `$and` group | `$notnull` AND `$ne ''` |
 
+An operator that needs a value throws when the value is missing. Of these operators, only `eq` and `neq` accept `null`. Only `in` accepts an array, and none accepts a plain object. An empty string is a value: `contains` with `''` matches every row that is not `NULL`.
+
 Pattern values are automatically escaped (`%`, `_`, `\` characters), and the Knex/Kysely adapters emit an explicit `ESCAPE` clause, so escaping behaves identically on every dialect (including SQLite and MSSQL, which have no default escape character). Negated pattern operators map to `$notilike` so an operator and its negation stay case-insensitive symmetrically. The `escapeLikeValue()` helper is exported for building your own patterns from user input.
 
 ### Adapter Registry
