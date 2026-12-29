@@ -223,6 +223,48 @@ describe('ConditionBuilder', () => {
     })
   })
 
+  describe('several operators on one field', () => {
+    const range = {
+      $and: [
+        { field: 'age', op: '$gte', value: 18 },
+        { field: 'age', op: '$lte', value: 65 },
+      ],
+    }
+    const vip = { field: 'vip', op: '$eq', value: true }
+
+    it('stay one alternative inside orGroup()', () => {
+      const separate = ConditionBuilder.create().orGroup((g) =>
+        g
+          .where({ age: { $gte: 18, $lte: 65 } })
+          .where('vip')
+          .eq(true)
+      )
+      const together = ConditionBuilder.create().orGroup((g) => g.where({ age: { $gte: 18, $lte: 65 }, vip: true }))
+
+      expect(separate.build()).toEqual({ $or: [range, vip] })
+      expect(together.build()).toEqual({ $or: [range, vip] })
+    })
+
+    it('narrow an orGroup() that has nothing else', () => {
+      expect(
+        ConditionBuilder.create()
+          .orGroup((g) => g.where({ age: { $gte: 18, $lte: 65 } }))
+          .build()
+      ).toEqual(range)
+    })
+
+    it('add no group where conditions are combined with AND anyway', () => {
+      const flat = { $and: [vip, ...range.$and] }
+
+      expect(ConditionBuilder.create({ vip: true, age: { $gte: 18, $lte: 65 } }).build()).toEqual(flat)
+      expect(
+        ConditionBuilder.create()
+          .andGroup((g) => g.where({ vip: true, age: { $gte: 18, $lte: 65 } }))
+          .build()
+      ).toEqual(flat)
+    })
+  })
+
   it('supports advanced LIKE patterns in object form', () => {
     const cb = ConditionBuilder.create().where({
       email: { $like: '%@example.com' },
