@@ -22,7 +22,7 @@ const condition = ConditionBuilder.create()
   .build()
 ```
 
-All top-level `.where()` calls are combined with AND logic. Use `.orGroup()` for OR.
+All top-level `.where()` calls are combined with AND logic. Use `.orGroup()` for OR. The same holds after `from()` or a deserializer: `.where()` narrows the existing condition, even when it is an `$or` group.
 
 ### Direct Operator Shorthand
 
@@ -226,7 +226,9 @@ const users = await em.find(User, where)
 MikroORM operator mapping notes:
 - `$between` → `{ $gte: start, $lte: end }`
 - `$notbetween` → `{ $or: [{ $lt: start }, { $gt: end }] }`
-- `$notlike` → `{ $not: { $like: value } }`
+- `$notlike` → `{ $not: { field: { $like: value } } }`
+- `$notlike` throws for a pattern with a backslash (escaped text) or `[`: use the Knex or Kysely adapter, and write a literal `[` as `\[`
+- `$ilike` and `$notilike` need a database with `ILIKE` (PostgreSQL). The Kendo text operators give these two, so through this adapter they work only there
 - `$isnull` → `{ field: null }`
 
 ### Kendo Filter Adapter (Deserializer)
@@ -283,6 +285,8 @@ Kendo operator mapping:
 | `isempty`, `isnotempty` | `$eq ''`, `$ne ''` | |
 | `isnullorempty` | `$or` group | `$isnull` OR `$eq ''` |
 | `isnotnullorempty` | `$and` group | `$notnull` AND `$ne ''` |
+
+An operator that needs a value throws when the value is missing. Of these operators, only `eq` and `neq` accept `null`. Only `in` accepts an array, and none accepts a plain object.
 
 Pattern values are automatically escaped (`%`, `_`, `\` characters).
 

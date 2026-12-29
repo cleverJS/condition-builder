@@ -36,7 +36,7 @@ pnpm install @mikro-orm/core
 
 ## Quick Start
 
-All top-level `.where()` calls are combined with AND logic. Use `.orGroup()` when you need OR.
+All top-level `.where()` calls are combined with AND logic. Use `.orGroup()` when you need OR. This also holds for a builder made by `from()` or by a deserializer: `.where()` narrows the existing condition, even when that condition is an `$or` group.
 
 ### Fluent API
 ```typescript
@@ -439,7 +439,9 @@ const users = await em.find(User, where)
 **Operator mapping notes:**
 - `$between` is converted to `{ $gte: start, $lte: end }`
 - `$notbetween` is converted to `{ $or: [{ $lt: start }, { $gt: end }] }`
-- `$notlike` is converted to `{ $not: { $like: value } }`
+- `$notlike` is converted to `{ $not: { field: { $like: value } } }`
+- `$notlike` throws for a pattern with a backslash or `[`, so also for escaped text. MikroORM sends no `ESCAPE` clause, databases read these characters differently, and the filter could match almost every row. Use the Knex or Kysely adapter for such a condition, and write a literal `[` as `\[`: SQL Server reads `[...]` as a character class, and `escapeLikeValue()` leaves `[` as it is
+- `$ilike` and `$notilike` need a database with `ILIKE` (PostgreSQL). The Kendo text operators give these two, so through this adapter they work only there
 - `$isnull` is converted to `{ field: null }`
 
 `@mikro-orm/core` is an optional peer dependency.
@@ -513,6 +515,8 @@ const condition = builder.build()
 | `isempty`, `isnotempty` | `$eq ''`, `$ne ''` | |
 | `isnullorempty` | `$or` group | `$isnull` OR `$eq ''` |
 | `isnotnullorempty` | `$and` group | `$notnull` AND `$ne ''` |
+
+An operator that needs a value throws when the value is missing. Of these operators, only `eq` and `neq` accept `null`. Only `in` accepts an array, and none accepts a plain object. An empty string is a value: `contains` with `''` matches every row that is not `NULL`.
 
 Pattern values are automatically escaped (`%`, `_`, `\` characters), and the Knex/Kysely adapters emit an explicit `ESCAPE` clause, so escaping behaves identically on every dialect (including SQLite and MSSQL, which have no default escape character). Negated pattern operators map to `$notilike` so an operator and its negation stay case-insensitive symmetrically. The `escapeLikeValue()` helper is exported for building your own patterns from user input.
 

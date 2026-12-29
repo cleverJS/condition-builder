@@ -43,7 +43,7 @@ export class ConditionBuilder<TSchema = Record<string, any>> {
       const cloned = deepClone(initialCondition)
       normalizeConditionOperators(cloned)
       validateCondition(cloned)
-      this.#root = isConditionGroup(cloned) ? cloned : { $and: [cloned] }
+      this.#root = isConditionGroup(cloned) && !cloned.$or ? cloned : { $and: [cloned] }
     } else {
       this.#root = { $and: [] }
     }
@@ -305,13 +305,21 @@ export class ConditionBuilder<TSchema = Record<string, any>> {
       throw new Error(`Empty object is not a valid condition for field '${key}'`)
     }
 
-    // Multiple operator keys are combined with AND: { age: { $gte: 18, $lte: 65 } }
-    for (const [opKey, opValue] of entries) {
-      const canonical = normalizeOperator(opKey)
-      if (!KNOWN_OPERATORS.has(canonical)) {
-        throw new Error(`Invalid operator key '${opKey}' for field '${key}'`)
+    const addAll = (): void => {
+      for (const [opKey, opValue] of entries) {
+        const canonical = normalizeOperator(opKey)
+        if (!KNOWN_OPERATORS.has(canonical)) {
+          throw new Error(`Invalid operator key '${opKey}' for field '${key}'`)
+        }
+        this.#handleOperatorCondition(key, canonical, opValue)
       }
-      this.#handleOperatorCondition(key, canonical, opValue)
+    }
+
+    // Multiple operator keys are combined with AND: { age: { $gte: 18, $lte: 65 } }
+    if (entries.length > 1 && this.#getCurrentGroup().$or) {
+      this.andGroup(addAll)
+    } else {
+      addAll()
     }
   }
 

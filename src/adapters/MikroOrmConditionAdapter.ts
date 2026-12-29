@@ -26,6 +26,20 @@ const MIKRO_STANDARD_OPS: Record<string, string> = {
   $ilike: '$ilike',
 }
 
+function negatedPattern(field: string, op: string, likeOp: '$like' | '$ilike', pattern: unknown): Record<string, unknown> {
+  if (typeof pattern !== 'string') {
+    throw new Error(`field '${field}': operator ${op} needs a string pattern`)
+  }
+  if (likeOp === '$like' && /[\\[]/.test(pattern)) {
+    throw new Error(
+      `field '${field}': operator ${op} does not support '\\' or '[' in the pattern: ` +
+        'MikroORM sends no ESCAPE clause, databases read these characters differently, and the filter could match almost every row. ' +
+        "Use the Knex or Kysely adapter for this condition, and write a literal '[' as '\\['."
+    )
+  }
+  return { $not: { [field]: { [likeOp]: pattern } } }
+}
+
 /**
  * Adapter to convert ConditionGroup or ConditionItem to MikroORM FilterQuery format
  */
@@ -90,9 +104,9 @@ export class MikroOrmConditionAdapter implements IConditionSerializer<FilterQuer
       case '$eq':
         return { [field]: value }
       case '$notlike':
-        return { [field]: { $not: { $like: value } } }
+        return negatedPattern(field, op, '$like', value)
       case '$notilike':
-        return { [field]: { $not: { $ilike: value } } }
+        return negatedPattern(field, op, '$ilike', value)
       case '$between': {
         const [min, max] = value as [unknown, unknown]
         return { [field]: { $gte: min, $lte: max } }

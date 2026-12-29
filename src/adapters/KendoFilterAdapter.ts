@@ -69,6 +69,14 @@ export type KendoOperator =
 
 type KendoConverter = (field: string, value: unknown) => Condition
 
+function escapedText(operator: KendoOperator, field: string, value: unknown): string {
+  const text = String(value)
+  if (value === undefined || typeof value === 'object') {
+    throw new Error(`Kendo '${operator}' filter for field '${field}' requires a value (string|number|boolean)`)
+  }
+  return escapeLikeValue(text)
+}
+
 const KENDO_CONVERTERS: Record<string, KendoConverter> = {
   eq: (field, value) => (value === null ? { field, op: '$isnull' } : { field, op: '$eq', value: value as SimpleValue }),
   neq: (field, value) => (value === null ? { field, op: '$notnull' } : { field, op: '$ne', value: value as SimpleValue }),
@@ -86,12 +94,12 @@ const KENDO_CONVERTERS: Record<string, KendoConverter> = {
   },
   // Negated pattern operators use $notilike so that an operator and its
   // negation stay case-insensitive symmetrically
-  contains: (field, value) => ({ field, op: '$ilike', value: `%${escapeLikeValue(String(value))}%` }),
-  doesnotcontain: (field, value) => ({ field, op: '$notilike', value: `%${escapeLikeValue(String(value))}%` }),
-  startswith: (field, value) => ({ field, op: '$ilike', value: `${escapeLikeValue(String(value))}%` }),
-  endswith: (field, value) => ({ field, op: '$ilike', value: `%${escapeLikeValue(String(value))}` }),
-  doesnotstartwith: (field, value) => ({ field, op: '$notilike', value: `${escapeLikeValue(String(value))}%` }),
-  doesnotendwith: (field, value) => ({ field, op: '$notilike', value: `%${escapeLikeValue(String(value))}` }),
+  contains: (field, value) => ({ field, op: '$ilike', value: `%${escapedText('contains', field, value)}%` }),
+  doesnotcontain: (field, value) => ({ field, op: '$notilike', value: `%${escapedText('doesnotcontain', field, value)}%` }),
+  startswith: (field, value) => ({ field, op: '$ilike', value: `${escapedText('startswith', field, value)}%` }),
+  endswith: (field, value) => ({ field, op: '$ilike', value: `%${escapedText('endswith', field, value)}` }),
+  doesnotstartwith: (field, value) => ({ field, op: '$notilike', value: `${escapedText('doesnotstartwith', field, value)}%` }),
+  doesnotendwith: (field, value) => ({ field, op: '$notilike', value: `%${escapedText('doesnotendwith', field, value)}` }),
   isnull: (field) => ({ field, op: '$isnull' }),
   isnotnull: (field) => ({ field, op: '$notnull' }),
   isempty: (field) => ({ field, op: '$eq', value: '' }),

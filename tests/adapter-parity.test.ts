@@ -3,7 +3,15 @@ import knex, { Knex } from 'knex'
 import { Kysely, SqliteDialect } from 'kysely'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import { Condition, escapeLikeValue, KendoFilterAdapter, KnexConditionAdapter, KyselyConditionAdapter, MikroOrmConditionAdapter } from '../src'
+import {
+  Condition,
+  escapeLikeValue,
+  KendoFilter,
+  KendoFilterAdapter,
+  KnexConditionAdapter,
+  KyselyConditionAdapter,
+  MikroOrmConditionAdapter,
+} from '../src'
 
 /**
  * Cross-adapter parity suite.
@@ -156,6 +164,23 @@ describe('Adapter parity: Knex vs Kysely on identical live data', () => {
     await expect(idsViaKnex(condition)).resolves.toEqual([1])
   })
 
+  it('should keep a server condition in force after an "or" filter from the client', async () => {
+    const filter: KendoFilter = {
+      logic: 'or',
+      filters: [
+        { field: 'id', operator: 'gt', value: 0 },
+        { field: 'name', operator: 'eq', value: 'x' },
+      ],
+    }
+    const condition = new KendoFilterAdapter().deserialize(filter).where('status').eq('banned').build()
+
+    await expect(idsViaKnex(condition)).resolves.toEqual([4])
+    await expect(idsViaKysely(condition)).resolves.toEqual([4])
+    expect(new MikroOrmConditionAdapter().serialize(condition)).toEqual({
+      $and: [{ $or: [{ id: { $gt: 0 } }, { name: 'x' }] }, { status: 'banned' }],
+    })
+  })
+
   it('should not lose the WHERE clause for hostile field names when fieldMapping is set', async () => {
     // Regression: mapFieldName('constructor') resolved through the prototype
     // chain to the Object constructor and Knex silently dropped the condition
@@ -183,6 +208,6 @@ describe('Adapter parity: MikroORM serialization shapes', () => {
   })
 
   it('should serialize $notilike as a negated $ilike', () => {
-    expect(mikro.serialize({ field: 'name', op: '$notilike', value: '%x%' })).toEqual({ name: { $not: { $ilike: '%x%' } } })
+    expect(mikro.serialize({ field: 'name', op: '$notilike', value: '%x%' })).toEqual({ $not: { name: { $ilike: '%x%' } } })
   })
 })

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { ConditionBuilder, ConditionGroup, WhereDescriptor } from '../src'
+import { Condition, ConditionBuilder, ConditionGroup, WhereDescriptor } from '../src'
 
 describe('ConditionBuilder', () => {
   it('builds simple eq condition', () => {
@@ -220,6 +220,48 @@ describe('ConditionBuilder', () => {
           ],
         },
       ],
+    })
+  })
+
+  describe('several operators on one field', () => {
+    const range = {
+      $and: [
+        { field: 'age', op: '$gte', value: 18 },
+        { field: 'age', op: '$lte', value: 65 },
+      ],
+    }
+    const vip = { field: 'vip', op: '$eq', value: true }
+
+    it('stay one alternative inside orGroup()', () => {
+      const separate = ConditionBuilder.create().orGroup((g) =>
+        g
+          .where({ age: { $gte: 18, $lte: 65 } })
+          .where('vip')
+          .eq(true)
+      )
+      const together = ConditionBuilder.create().orGroup((g) => g.where({ age: { $gte: 18, $lte: 65 }, vip: true }))
+
+      expect(separate.build()).toEqual({ $or: [range, vip] })
+      expect(together.build()).toEqual({ $or: [range, vip] })
+    })
+
+    it('narrow an orGroup() that has nothing else', () => {
+      expect(
+        ConditionBuilder.create()
+          .orGroup((g) => g.where({ age: { $gte: 18, $lte: 65 } }))
+          .build()
+      ).toEqual(range)
+    })
+
+    it('add no group where conditions are combined with AND anyway', () => {
+      const flat = { $and: [vip, ...range.$and] }
+
+      expect(ConditionBuilder.create({ vip: true, age: { $gte: 18, $lte: 65 } }).build()).toEqual(flat)
+      expect(
+        ConditionBuilder.create()
+          .andGroup((g) => g.where({ vip: true, age: { $gte: 18, $lte: 65 } }))
+          .build()
+      ).toEqual(flat)
     })
   })
 
@@ -542,6 +584,87 @@ describe('ConditionBuilder', () => {
             ],
           },
         ],
+      })
+    })
+
+    describe('with an $or root', () => {
+      const either: Condition = {
+        $or: [
+          { field: 'a', op: '$eq', value: 1 },
+          { field: 'b', op: '$eq', value: 2 },
+        ],
+      }
+      const tenant: Condition = { field: 'tenantId', op: '$eq', value: 7 }
+      const from = () => ConditionBuilder.from(either)
+
+      const ADDITIONS: Array<{ name: string; build: () => Condition; added: Condition }> = [
+        { name: 'where(field).eq()', build: () => from().where('tenantId').eq(7).build(), added: tenant },
+        { name: 'where(field, op, value)', build: () => from().where('tenantId', '$eq', 7).build(), added: tenant },
+        { name: 'where(object)', build: () => from().where({ tenantId: 7 }).build(), added: tenant },
+        { name: 'addCondition()', build: () => from().addCondition(tenant).build(), added: tenant },
+        {
+          name: 'the constructor',
+          build: () => new ConditionBuilder(either).where('tenantId').eq(7).build(),
+          added: tenant,
+        },
+        {
+          name: 'andGroup()',
+          build: () =>
+            from()
+              .andGroup((g) => g.where('c').eq(3).where('d').eq(4))
+              .build(),
+          added: {
+            $and: [
+              { field: 'c', op: '$eq', value: 3 },
+              { field: 'd', op: '$eq', value: 4 },
+            ],
+          },
+        },
+        {
+          name: 'orGroup()',
+          build: () =>
+            from()
+              .orGroup((g) => g.where('c').eq(3).where('d').eq(4))
+              .build(),
+          added: {
+            $or: [
+              { field: 'c', op: '$eq', value: 3 },
+              { field: 'd', op: '$eq', value: 4 },
+            ],
+          },
+        },
+      ]
+
+      for (const { name, build, added } of ADDITIONS) {
+        it(`narrows the result when a condition is added with ${name}`, () => {
+          expect(build()).toEqual({ $and: [either, added] })
+        })
+      }
+
+      it('narrows a single-item $or', () => {
+        const condition = ConditionBuilder.from({ $or: [{ field: 'id', op: '$gt', value: 0 }] })
+          .where('tenantId')
+          .eq(7)
+          .build()
+
+        expect(condition).toEqual({ $and: [{ field: 'id', op: '$gt', value: 0 }, tenant] })
+      })
+
+      it('narrows an $or that comes with an undefined $and key', () => {
+        const source = { $and: undefined, ...either } as unknown as Condition
+
+        expect(ConditionBuilder.from(source).where('tenantId').eq(7).build()).toEqual({ $and: [either, tenant] })
+      })
+
+      it('gives the same condition back when nothing is added', () => {
+        expect(from().build()).toEqual(either)
+      })
+
+      it('does not change the condition it started from', () => {
+        const source = structuredClone(either)
+        ConditionBuilder.from(source).where('tenantId').eq(7)
+
+        expect(source).toEqual(either)
       })
     })
   })
