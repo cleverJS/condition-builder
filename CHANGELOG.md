@@ -8,7 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-## [3.0.0] - Unreleased
+## [3.0.0] - 2026-12-31
 
 This version closes the ways in which a filter from a browser could reach more than it should. The Kendo adapter demands the list of fields that a client may use, it gives every value a type that the server chose, and every adapter checks a condition before it writes a query. The adapters are told which database they write for, so text filters work on SQL Server and MySQL through all three. Named imports work in ES modules.
 
