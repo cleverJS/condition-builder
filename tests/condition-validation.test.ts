@@ -82,10 +82,6 @@ describe('Descriptor semantics', () => {
     expect(ConditionBuilder.create({ a: { $notnull: false } }).build()).toEqual({ field: 'a', op: '$isnull' })
   })
 
-  it('should keep { field: null } as $eq null (adapters serialize it as IS NULL)', () => {
-    expect(ConditionBuilder.create({ deletedAt: null }).build()).toEqual({ field: 'deletedAt', op: '$eq', value: null })
-  })
-
   it('should reject a built Condition passed where a descriptor is expected', () => {
     const built = ConditionBuilder.create('name', '$eq', 'John').build()
     expect(() => ConditionBuilder.create(built as never)).toThrow(/looks like a built Condition/)

@@ -1,10 +1,22 @@
+export { ConditionInputError } from './condition-input-error'
 export { deepClone } from './deep-clone'
-export { isConditionGroup, isSimpleValue, isComparisonValue, isRangeValue } from './type-guards'
-export { mapFieldName } from './field-mapping'
-export { escapeLikeValue } from './escape-like'
+export { isConditionGroup, isSimpleValue, isComparisonValue, isRangeValue, isUnusableValue } from './type-guards'
+export { readClientValue, refuseNul, writeNumber } from './client-value'
+export { fieldResolver, mapFieldName, resolveField, resolveValue } from './field-mapping'
+export { completeLikePattern, escapeLikeValue, toMssqlLikePattern } from './escape-like'
+export { likeEscape, likeOperator, requireDialect } from './dialect'
+export type { ISqlAdapterOptions, SqlDialect } from './dialect'
 export {
   validateCondition,
   validateConditionItem,
+  validateAndPrune,
+  validateFieldName,
+  validateOperatorValue,
+  checkDepth,
+  requireLevel,
+  describe,
+  quote,
+  MAX_NESTING_DEPTH,
   pruneEmptyGroups,
   normalizeOperator,
   normalizeConditionOperators,

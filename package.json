@@ -1,6 +1,6 @@
 {
   "name": "@cleverjs/condition-builder",
-  "version": "2.0.1",
+  "version": "3.0.0",
   "description": "A builder to create nested JSON representing SQL where conditions",
   "main": "dist/index.js",
   "types": "dist/types/index.d.ts",
@@ -16,7 +16,10 @@
   "files": [
     "dist/**/*",
     "src/**/*",
+    "docs/*.md",
+    "docs/adr/*.md",
     "README.md",
+    "CHANGELOG.md",
     "AGENTS_INSTRUCTION.md"
   ],
   "publishConfig": {
@@ -30,9 +33,13 @@
     "build": "swc ./src -d ./dist --strip-leading-paths --source-maps && tsc -p tsconfig.build.json --emitDeclarationOnly",
     "prebuild": "pnpm clean",
     "clean": "rm -rf dist tsconfig.build.tsbuildinfo",
+    "check:package": "node scripts/check-package.mjs",
     "prepublishOnly": "npm run build",
     "tests": "vitest --config vitest.config.ts",
-    "test-coverage": "vitest run --coverage --config vitest.config.ts"
+    "test-coverage": "vitest run --coverage --config vitest.config.ts",
+    "tests:dialects": "CB_TEST_PG_URL=postgres://cb:cb@127.0.0.1:55432/cb CB_TEST_MYSQL_URL=mysql://root:cb@127.0.0.1:53306/cb CB_TEST_MSSQL_URL='mssql://sa:Cb_Str0ng!Pass@127.0.0.1:51433/master' vitest run --config vitest.config.ts",
+    "db:up": "docker compose -f docker-compose.test.yml -p cb-test up -d --wait",
+    "db:down": "docker compose -f docker-compose.test.yml -p cb-test down -v"
   },
   "keywords": [
     "query-builder",
@@ -52,16 +59,18 @@
     "kendo-ui"
   ],
   "author": "",
-  "license": "Commercial",
+  "license": "MIT",
   "engines": {
-    "node": ">=18"
+    "node": ">=22.17"
   },
+  "packageManager": "pnpm@10.34.10",
   "type": "commonjs",
   "sideEffects": false,
   "peerDependencies": {
-    "@mikro-orm/core": ">=6.0.0",
-    "knex": ">=3.0.0",
-    "kysely": ">=0.27.0"
+    "@mikro-orm/core": "^6.6.22 || >=7.2.17",
+    "knex": ">=3.0.1",
+    "kysely": "^0.28.18 || >=0.29.7",
+    "mysql2": ">=3.26.7"
   },
   "peerDependenciesMeta": {
     "knex": {
@@ -70,39 +79,44 @@
     "kysely": {
       "optional": true
     },
+    "mysql2": {
+      "optional": true
+    },
     "@mikro-orm/core": {
       "optional": true
     }
   },
   "devDependencies": {
-    "@eslint/eslintrc": "^3.3.3",
     "@eslint/js": "^9.39.2",
-    "@mikro-orm/core": "^6.6.14",
-    "@mikro-orm/postgresql": "^6.6.14",
+    "@mikro-orm/core": "^6.6.22",
+    "@mikro-orm/mssql": "^6.6.22",
+    "@mikro-orm/mysql": "^6.6.22",
+    "@mikro-orm/postgresql": "^6.6.22",
     "@swc/cli": "^0.8.1",
     "@swc/core": "^1.15.33",
     "@trivago/prettier-plugin-sort-imports": "^6.0.2",
     "@types/better-sqlite3": "^7.6.13",
     "@types/node": "^22.18.13",
-    "@types/supertest": "^6.0.3",
-    "@vitest/coverage-v8": "^4.0.16",
-    "better-sqlite3": "^12.5.0",
+    "@types/pg": "^8.23.1",
+    "@vitest/coverage-v8": "^4.1.7",
+    "better-sqlite3": "^12.6.2",
     "eslint": "^9.39.2",
     "eslint-config-prettier": "^10.1.8",
-    "eslint-plugin-prettier": "^5.5.4",
+    "eslint-plugin-prettier": "^5.5.5",
     "eslint-plugin-security": "^3.0.1",
     "eslint-plugin-sonarjs": "^3.0.5",
     "globals": "^17.0.0",
-    "knex": "^3.2.10",
-    "kysely": "^0.29.2",
-    "prettier": "^3.7.4",
-    "source-map-support": "^0.5.21",
-    "supertest": "^7.2.2",
-    "ts-node": "^10.9.2",
+    "knex": "^3.3.0",
+    "kysely": "^0.29.10",
+    "mysql2": "^3.27.0",
+    "pg": "^8.23.1",
+    "prettier": "^3.8.1",
+    "tarn": "^3.0.2",
+    "tedious": "^20.6.0",
     "typescript": "^5.9.3",
-    "typescript-eslint": "^8.52.0",
+    "typescript-eslint": "^8.54.0",
     "unplugin-swc": "^1.5.9",
-    "vite-tsconfig-paths": "^6.0.3",
-    "vitest": "^4.0.16"
+    "vite-tsconfig-paths": "^6.0.5",
+    "vitest": "^4.1.7"
   }
 }

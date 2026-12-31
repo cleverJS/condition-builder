@@ -1,7 +1,18 @@
 import type { Expression, ExpressionBuilder, sql as kyselySql, SqlBool } from 'kysely'
 
 import { Condition, ConditionGroup, ConditionItem } from '../builder'
-import { isConditionGroup, mapFieldName, PATTERN_OPS, pruneEmptyGroups } from '../utils'
+import {
+  completeLikePattern,
+  isConditionGroup,
+  ISqlAdapterOptions,
+  likeEscape,
+  likeOperator,
+  mapFieldName,
+  PATTERN_OPS,
+  requireDialect,
+  SqlDialect,
+  validateAndPrune,
+} from '../utils'
 
 import { IConditionSerializer, ISerializationOptions } from './interfaces/IConditionAdapter'
 
@@ -16,17 +27,11 @@ try {
   kyselyAvailable = false
 }
 
+// QB is intentionally unconstrained to avoid Kysely's invariant generics
+// (e.g. `WhereInterface<DB, TB>`) leaking into the public type.
 /**
- * Adapter to convert Condition to a Kysely-compatible applier.
- *
- * Like KnexConditionAdapter, this returns a function that applies the conditions
- * to an existing query builder, since a Kysely query builder cannot exist without
- * a `Kysely<DB>` instance and a target table.
- *
- * The applier is generic over any builder with a `.where()` method
- * (SelectQueryBuilder, UpdateQueryBuilder, DeleteQueryBuilder).
- * QB is intentionally unconstrained to avoid Kysely's invariant generics
- * (e.g. `WhereInterface<DB, TB>`) leaking into the public type.
+ * Adds the condition to a Kysely query. It is a function, because a query needs a `Kysely<DB>` instance and a table.
+ * It takes any builder with a `.where()` method (SelectQueryBuilder, UpdateQueryBuilder, DeleteQueryBuilder).
  */
 export type KyselyConditionApplier = <QB>(qb: QB) => QB
 
@@ -49,26 +54,28 @@ const KYSELY_BINARY_OPS: Record<string, string> = {
  * Adapter to convert ConditionGroup or ConditionItem to Kysely query conditions.
  */
 export class KyselyConditionAdapter implements IConditionSerializer<KyselyConditionApplier> {
-  public constructor() {
+  readonly #dialect: SqlDialect
+
+  public constructor(options: ISqlAdapterOptions) {
     if (!kyselyAvailable) {
       throw new Error(
         'KyselyConditionAdapter requires the "kysely" package to be installed. ' + 'Install it with: npm install kysely or pnpm add kysely'
       )
     }
+    this.#dialect = requireDialect('KyselyConditionAdapter', options)
   }
 
   public serialize(condition: Condition, options?: ISerializationOptions): KyselyConditionApplier {
-    return (<QB>(qb: QB): QB => {
-      // Empty groups are a no-op by contract; prune them so a nested empty $or
-      // cannot collapse the whole query to `1 = 0`
-      const pruned = pruneEmptyGroups(condition)
-      if (!pruned) {
+    validateAndPrune(condition)
+    return <QB>(qb: QB): QB => {
+      const checked = validateAndPrune(condition)
+      if (!checked) {
         return qb
       }
       const whereCapable = qb as unknown as { where: (factory: (eb: KyselyExpressionBuilder) => KyselyBoolExpression) => unknown }
-      const applied = whereCapable.where((eb) => this.#buildExpression(eb, pruned, options))
+      const applied = whereCapable.where((eb) => this.#buildExpression(eb, checked, options))
       return applied as QB
-    }) as KyselyConditionApplier
+    }
   }
 
   #buildExpression(eb: KyselyExpressionBuilder, condition: Condition, options?: ISerializationOptions): KyselyBoolExpression {
@@ -121,20 +128,21 @@ export class KyselyConditionAdapter implements IConditionSerializer<KyselyCondit
   }
 
   /**
-   * Pattern operators carry an explicit `ESCAPE ?` clause so that
+   * Pattern operators carry an explicit `ESCAPE` clause so that
    * backslash-escaped wildcards (see escapeLikeValue) behave identically on
    * every dialect — SQLite and MSSQL have no default escape character.
-   * ILIKE is passed through as-is and requires a PostgreSQL-family dialect,
-   * matching Kysely's own `ilike` binary operator.
-   * Caveat: MySQL's server-side prepared statements reject a placeholder in
-   * ESCAPE (error 1210); Kysely's default MysqlDialect uses the text protocol
-   * and is unaffected.
+   * ILIKE is written for 'postgres'; the other dialects have no ILIKE, so LIKE
+   * is used and case-insensitivity relies on the column collation (same as the
+   * Knex adapter).
+   * In the SQL mode NO_BACKSLASH_ESCAPES, MySQL refuses the clause (error 1210) with a driver
+   * that does not know the mode, such as mysql2 before 3.25.0: it writes the backslash twice
+   * when it puts the values into the SQL text.
    */
   #buildPattern(field: string, op: string, value: string): KyselyBoolExpression {
-    const negated = op === '$notlike' || op === '$notilike'
-    const insensitive = op === '$ilike' || op === '$notilike'
-    const operator = sql.raw(`${negated ? 'not ' : ''}${insensitive ? 'ilike' : 'like'}`)
-    return sql<SqlBool>`${sql.ref(field)} ${operator} ${value} escape ${'\\'}`
+    const { negated, like } = likeOperator(op, this.#dialect)
+    const operator = sql.raw(`${negated ? 'not ' : ''}${like}`)
+    const escape = likeEscape(this.#dialect)
+    return sql<SqlBool>`${sql.ref(field)} ${operator} ${completeLikePattern(value)} escape ${escape ? sql.raw(escape) : '\\'}`
   }
 
   #buildSpecialItem(eb: KyselyExpressionBuilder, field: string, op: string, value: unknown): KyselyBoolExpression {

@@ -1,0 +1,11 @@
+{
+  "name": "mikro-orm-7",
+  "private": true,
+  "description": "MikroORM 7 for the tests. The root package has version 6, and one package cannot hold both.",
+  "devDependencies": {
+    "@mikro-orm/core": "^7.2.17",
+    "@mikro-orm/mssql": "^7.2.17",
+    "@mikro-orm/mysql": "^7.2.17",
+    "@mikro-orm/postgresql": "^7.2.17"
+  }
+}

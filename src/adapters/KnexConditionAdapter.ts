@@ -1,7 +1,18 @@
 import type { Knex } from 'knex'
 
 import { Condition, ConditionGroup, ConditionItem } from '../builder'
-import { isConditionGroup, mapFieldName, PATTERN_OPS, pruneEmptyGroups } from '../utils'
+import {
+  completeLikePattern,
+  isConditionGroup,
+  ISqlAdapterOptions,
+  likeEscape,
+  likeOperator,
+  mapFieldName,
+  PATTERN_OPS,
+  requireDialect,
+  SqlDialect,
+  validateAndPrune,
+} from '../utils'
 
 import { IConditionSerializer, ISerializationOptions } from './interfaces/IConditionAdapter'
 
@@ -13,12 +24,7 @@ try {
   knexAvailable = false
 }
 
-/**
- * Adapter to convert Condition to Knex QueryBuilder
- *
- * Note: This adapter returns a function that applies conditions to a Knex QueryBuilder,
- * since we can't create a QueryBuilder without a Knex instance and table name.
- */
+/** Adds the condition to a Knex query. It is a function, because a query needs a Knex instance and a table name. */
 export type KnexConditionApplier = (qb: Knex.QueryBuilder) => Knex.QueryBuilder
 
 const KNEX_COMPARISON_OPS: Record<string, string> = {
@@ -30,31 +36,41 @@ const KNEX_COMPARISON_OPS: Record<string, string> = {
   $lte: '<=',
 }
 
-// Dialects with a native case-insensitive ILIKE operator
-const POSTGRES_CLIENTS = new Set(['pg', 'pg-native', 'postgres', 'postgresql', 'cockroachdb', 'redshift'])
+// The values of `client.dialect`. Not `client.config.client`: that is a class in a Knex made by MikroORM
+const CLIENT_DIALECTS: ReadonlyMap<unknown, SqlDialect> = new Map<unknown, SqlDialect>([
+  ['postgresql', 'postgres'],
+  ['redshift', 'postgres'],
+  ['mysql', 'mysql'],
+  ['sqlite3', 'sqlite'],
+  ['mssql', 'mssql'],
+])
 
 /**
- * Adapter to convert ConditionGroup to Knex QueryBuilder conditions
+ * Adapter to convert ConditionGroup or ConditionItem to Knex QueryBuilder conditions
  */
 export class KnexConditionAdapter implements IConditionSerializer<KnexConditionApplier> {
-  public constructor() {
+  readonly #dialect: SqlDialect
+
+  public constructor(options: ISqlAdapterOptions) {
     if (!knexAvailable) {
       throw new Error('KnexConditionAdapter requires the "knex" package to be installed. ' + 'Install it with: npm install knex or pnpm add knex')
     }
+    this.#dialect = requireDialect('KnexConditionAdapter', options)
   }
 
   public serialize(condition: Condition, options?: ISerializationOptions): KnexConditionApplier {
+    validateAndPrune(condition)
     return (qb: Knex.QueryBuilder) => {
-      // Empty groups are a no-op by contract; prune them so they cannot
-      // poison the query at any nesting level
-      const pruned = pruneEmptyGroups(condition)
-      if (!pruned) {
-        return qb
-      }
-      if (isConditionGroup(pruned)) {
-        return this.#applyGroup(qb, pruned, options)
-      }
-      return this.#applyItem(qb, pruned, options)
+      this.#checkClient(qb)
+      const checked = validateAndPrune(condition)
+      return checked ? this.#applyCondition(qb, checked, options) : qb
+    }
+  }
+
+  #checkClient(qb: Knex.QueryBuilder): void {
+    const actual = CLIENT_DIALECTS.get((qb as { client?: { dialect?: unknown } }).client?.dialect)
+    if (actual && actual !== this.#dialect) {
+      throw new Error(`KnexConditionAdapter was created with dialect '${this.#dialect}', but the Knex client of the query is '${actual}'`)
     }
   }
 
@@ -149,28 +165,21 @@ export class KnexConditionAdapter implements IConditionSerializer<KnexConditionA
   }
 
   /**
-   * Pattern operators are emitted as raw SQL with an explicit `ESCAPE ?` clause so
+   * Pattern operators are emitted as raw SQL with an explicit `ESCAPE` clause so
    * that backslash-escaped wildcards (see escapeLikeValue) behave identically on
    * every dialect — SQLite and MSSQL have no default escape character.
    * ILIKE is native on PostgreSQL-family dialects; elsewhere LIKE is used and
    * case-insensitivity relies on the column collation (same as Knex's whereILike).
-   * Caveat: MySQL's server-side prepared statements reject a placeholder in
-   * ESCAPE (error 1210); the default mysql/mysql2 clients use the text protocol
-   * and are unaffected.
+   * In the SQL mode NO_BACKSLASH_ESCAPES, MySQL refuses the clause (error 1210) with a driver
+   * that does not know the mode, such as mysql2 before 3.25.0: it writes the backslash twice
+   * when it puts the values into the SQL text.
    */
   #applyPattern(qb: Knex.QueryBuilder, field: string, op: string, value: string, useOr: boolean): Knex.QueryBuilder {
-    const negated = op === '$notlike' || op === '$notilike'
-    const insensitive = op === '$ilike' || op === '$notilike'
-    const likeOp = insensitive && this.#isPostgres(qb) ? 'ilike' : 'like'
-    const sqlText = `?? ${negated ? 'not ' : ''}${likeOp} ? escape ?`
-    const bindings = [field, value, '\\']
+    const { negated, like } = likeOperator(op, this.#dialect)
+    const escape = likeEscape(this.#dialect)
+    const sqlText = `?? ${negated ? 'not ' : ''}${like} ? escape ${escape ?? '?'}`
+    const bindings = [field, completeLikePattern(value), ...(escape ? [] : ['\\'])]
     return useOr ? qb.orWhereRaw(sqlText, bindings) : qb.whereRaw(sqlText, bindings)
-  }
-
-  #isPostgres(qb: Knex.QueryBuilder): boolean {
-    const clientConfig = (qb as { client?: { config?: { client?: unknown }; dialect?: unknown } }).client
-    const client = clientConfig?.config?.client ?? clientConfig?.dialect
-    return typeof client === 'string' && POSTGRES_CLIENTS.has(client)
   }
 
   #applySpecialOp(qb: Knex.QueryBuilder, field: string, op: string, value: any, useOr: boolean): Knex.QueryBuilder {

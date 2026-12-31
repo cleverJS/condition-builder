@@ -27,7 +27,19 @@ export { ConditionBuilder, CB, FieldBuilder, ConditionGroup, ConditionItem, Cond
 export type { WhereDescriptor } from './builder/interfaces/descriptors'
 
 // Type system - value types
-export type { SimpleValue, SimpleValueArray, BetweenValue, ComparisonValue, Range } from './builder/interfaces/types'
+export type { SimpleValue, SimpleValueArray, BasicValue, BetweenValue, ComparisonValue, Range } from './builder/interfaces/types'
+
+// Adapter options
+export type { SqlDialect, ISqlAdapterOptions } from './utils/dialect'
+export type {
+  ISerializationOptions,
+  IDeserializationOptions,
+  IDeserializationLimits,
+  AllowedFields,
+  FieldNameMapping,
+  FieldType,
+  FieldTypes,
+} from './adapters'
 
 // Type system - operators
 export type {
@@ -43,4 +55,14 @@ export type {
 
 // Utilities: escape LIKE wildcards in user input, validate/normalize condition
 // trees at API boundaries, prune empty groups
-export { escapeLikeValue, isConditionGroup, mapFieldName, pruneEmptyGroups, validateCondition, validateConditionItem } from './utils'
+export {
+  ConditionInputError,
+  escapeLikeValue,
+  isConditionGroup,
+  mapFieldName,
+  pruneEmptyGroups,
+  resolveField,
+  resolveValue,
+  validateCondition,
+  validateConditionItem,
+} from './utils'

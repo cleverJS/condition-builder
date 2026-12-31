@@ -98,7 +98,7 @@ export class ConditionAdapterRegistry {
  * @example
  * ```typescript
  * const registry = createConditionAdapterRegistry([
- *   { type: AdapterType.KNEX, serializer: new KnexConditionAdapter() },
+ *   { type: AdapterType.KNEX, serializer: new KnexConditionAdapter({ dialect: 'postgres' }) },
  *   { type: AdapterType.KENDO, deserializer: new KendoFilterAdapter() },
  * ])
  * ```

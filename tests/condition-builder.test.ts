@@ -94,7 +94,7 @@ describe('ConditionBuilder', () => {
       tags: ['x', 'y'],
       range: { op: '$between', value: [1, 2] },
       email: { op: '$ilike', value: '%@ex' },
-      active: null,
+      active: { $isnull: true },
     })
 
     expect(cb.build()).toEqual({
@@ -105,7 +105,7 @@ describe('ConditionBuilder', () => {
         { field: 'tags', op: '$in', value: ['x', 'y'] },
         { field: 'range', op: '$between', value: [1, 2] },
         { field: 'email', op: '$ilike', value: '%@ex' },
-        { field: 'active', op: '$eq', value: null },
+        { field: 'active', op: '$isnull' },
       ],
     })
   })
@@ -118,7 +118,7 @@ describe('ConditionBuilder', () => {
       tags: ['x', 'y'],
       range: { op: '$between', value: [1, 2] },
       email: { op: '$ilike', value: '%@ex' },
-      active: null,
+      active: { $isnull: true },
     })
 
     expect(cb.build()).toEqual({
@@ -129,7 +129,7 @@ describe('ConditionBuilder', () => {
         { field: 'tags', op: '$in', value: ['x', 'y'] },
         { field: 'range', op: '$between', value: [1, 2] },
         { field: 'email', op: '$ilike', value: '%@ex' },
-        { field: 'active', op: '$eq', value: null },
+        { field: 'active', op: '$isnull' },
       ],
     })
   })
@@ -153,8 +153,6 @@ describe('ConditionBuilder', () => {
         .where('col')
         .like(123 as any)
     ).toThrow('$like requires a string value')
-    // IS_NULL should not accept a value
-    expect(() => ConditionBuilder.create().where('x').isNull() && ConditionBuilder.create().where('x').isNull()).not.toThrow()
     // simple op requires a simple value
     expect(() =>
       ConditionBuilder.create()
@@ -356,26 +354,13 @@ describe('ConditionBuilder', () => {
     })
   })
 
-  it('handles case-insensitive operator strings', () => {
-    const cb = ConditionBuilder.create().where('field1', '$gt', 1).where('field2', '$eq', 2).where('field3', '$in', [3]).where('field4', '$like', '4')
-
-    expect(cb.build()).toEqual({
-      $and: [
-        { field: 'field1', op: '$gt', value: 1 },
-        { field: 'field2', op: '$eq', value: 2 },
-        { field: 'field3', op: '$in', value: [3] },
-        { field: 'field4', op: '$like', value: '4' },
-      ],
-    })
-  })
-
   it('validates edge cases for comparison operators', () => {
     // Undefined values
     expect(() =>
       ConditionBuilder.create()
         .where('field')
         .gt(undefined as any)
-    ).toThrow('Value is required for operator $gt')
+    ).toThrow("condition (field 'field'): value is required for operator $gt")
 
     // Null values for non-eq operators
     expect(() =>
@@ -403,21 +388,21 @@ describe('ConditionBuilder', () => {
       ConditionBuilder.create().where({
         field: { $invalid: 123 },
       })
-    ).toThrow()
+    ).toThrow("Invalid operator key '$invalid' for field 'field'")
 
     // Missing value in explicit op format
     expect(() =>
       ConditionBuilder.create().where({
         field: { op: '$eq' } as any,
       })
-    ).toThrow()
+    ).toThrow("Missing 'value' property in explicit operator format for field 'field'")
 
     // Empty object as a value
     expect(() =>
       ConditionBuilder.create().where({
         field: {},
       })
-    ).toThrow()
+    ).toThrow("Empty object is not a valid condition for field 'field'")
   })
 
   describe('Initialize from existing ConditionGroup/ConditionItem', () => {
@@ -679,31 +664,7 @@ describe('ConditionBuilder', () => {
     })
 
     it('throws on unknown operator in where(field, op, value)', () => {
-      expect(() => ConditionBuilder.create().where('field', '$bogus' as any, 123)).toThrow('Unknown operator: $bogus')
-    })
-
-    it('throws on nesting depth exceeding MAX_NESTING_DEPTH', () => {
-      const nestDeeply = (builder: ConditionBuilder, depth: number): void => {
-        if (depth <= 0) return
-        builder.andGroup((b) => nestDeeply(b, depth - 1))
-      }
-
-      expect(() => {
-        const builder = ConditionBuilder.create()
-        nestDeeply(builder, ConditionBuilder.MAX_NESTING_DEPTH + 1)
-      }).toThrow(`Maximum nesting depth of ${ConditionBuilder.MAX_NESTING_DEPTH} exceeded`)
-    })
-
-    it('allows nesting up to MAX_NESTING_DEPTH', () => {
-      const nestDeeply = (builder: ConditionBuilder, depth: number): void => {
-        if (depth <= 0) return
-        builder.andGroup((b) => nestDeeply(b, depth - 1))
-      }
-
-      expect(() => {
-        const builder = ConditionBuilder.create()
-        nestDeeply(builder, ConditionBuilder.MAX_NESTING_DEPTH - 1)
-      }).not.toThrow()
+      expect(() => ConditionBuilder.create().where('field', '$bogus' as any, 123)).toThrow("Unknown operator: $bogus (field 'field')")
     })
   })
 
@@ -727,7 +688,7 @@ describe('ConditionBuilder', () => {
         return ConditionBuilder.create<G>({ id } as WhereDescriptor<G>).build()
       }
 
-      expect(fn(1)).toBeTruthy()
+      expect(fn(1)).toEqual({ field: 'id', op: '$eq', value: 1 })
     })
   })
 })

@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 
-import { KendoFilterAdapter, MikroOrmConditionAdapter } from '../src/adapters'
+import { KendoFilterAdapter } from '../src/adapters'
 import type { FieldNameMapping } from '../src/adapters'
-import { ConditionBuilder } from '../src/builder'
+
+import { forMikroOrm } from './support/adapters'
 
 describe('Field Name Mapping', () => {
   describe('Deserialization with KendoFilterAdapter', () => {
@@ -23,7 +24,7 @@ describe('Field Name Mapping', () => {
         created_at: 'createdAt',
       }
 
-      const result = adapter.deserialize(kendoFilter, { fieldMapping }).build()
+      const result = adapter.deserialize(kendoFilter, { fields: fieldMapping, types: { userId: 'number' } }).build()
 
       expect(result).toEqual({
         $and: [
@@ -40,7 +41,7 @@ describe('Field Name Mapping', () => {
         value: 'John',
       }
 
-      const result = adapter.deserialize(kendoFilter).build()
+      const result = adapter.deserialize(kendoFilter, { fields: ['name'] }).build()
 
       expect(result).toEqual({ field: 'name', op: '$eq', value: 'John' })
     })
@@ -66,7 +67,7 @@ describe('Field Name Mapping', () => {
         email_address: 'emailAddress',
       }
 
-      const result = adapter.deserialize(kendoFilter, { fieldMapping }).build()
+      const result = adapter.deserialize(kendoFilter, { fields: fieldMapping }).build()
 
       expect(result).toEqual({
         $or: [
@@ -95,7 +96,7 @@ describe('Field Name Mapping', () => {
         // status is not mapped
       }
 
-      const result = adapter.deserialize(kendoFilter, { fieldMapping }).build()
+      const result = adapter.deserialize(kendoFilter, { fields: ['status', fieldMapping], types: { userId: 'number' } }).build()
 
       expect(result).toEqual({
         $and: [
@@ -106,95 +107,9 @@ describe('Field Name Mapping', () => {
     })
   })
 
-  describe('Serialization with MikroOrmConditionAdapter', () => {
-    it('maps field names during serialization', () => {
-      const adapter = new MikroOrmConditionAdapter()
-
-      const condition = ConditionBuilder.create().where('userId', '$eq', 123).where('createdAt', '$gt', '2023-01-01').build()
-
-      // Map internal field names (camelCase) to external field names (snake_case)
-      const fieldMapping: FieldNameMapping = {
-        userId: 'user_id',
-        createdAt: 'created_at',
-      }
-
-      const result = adapter.serialize(condition, { fieldMapping })
-
-      expect(result).toEqual({
-        $and: [{ user_id: 123 }, { created_at: { $gt: '2023-01-01' } }],
-      })
-    })
-
-    it('works without field mapping', () => {
-      const adapter = new MikroOrmConditionAdapter()
-
-      const condition = ConditionBuilder.create().where('name', '$eq', 'John').build()
-
-      const result = adapter.serialize(condition)
-
-      expect(result).toEqual({ name: 'John' })
-    })
-
-    it('maps nested field names in complex conditions', () => {
-      const adapter = new MikroOrmConditionAdapter()
-
-      const condition = ConditionBuilder.create()
-        .andGroup((b) => b.where('firstName', '$eq', 'John').where('lastName', '$eq', 'Doe'))
-        .orGroup((b) => b.where('emailAddress', '$like', '%example.com%'))
-        .build()
-
-      const fieldMapping: FieldNameMapping = {
-        firstName: 'first_name',
-        lastName: 'last_name',
-        emailAddress: 'email_address',
-      }
-
-      const result = adapter.serialize(condition, { fieldMapping })
-
-      expect(result).toEqual({
-        $and: [{ $and: [{ first_name: 'John' }, { last_name: 'Doe' }] }, { email_address: { $like: '%example.com%' } }],
-      })
-    })
-
-    it('keeps unmapped field names as-is', () => {
-      const adapter = new MikroOrmConditionAdapter()
-
-      const condition = ConditionBuilder.create().where('userId', '$eq', 123).where('status', '$eq', 'active').build()
-
-      const fieldMapping: FieldNameMapping = {
-        userId: 'user_id',
-        // status is not mapped
-      }
-
-      const result = adapter.serialize(condition, { fieldMapping })
-
-      expect(result).toEqual({
-        $and: [{ user_id: 123 }, { status: 'active' }],
-      })
-    })
-
-    it('handles null and between operators with field mapping', () => {
-      const adapter = new MikroOrmConditionAdapter()
-
-      const condition = ConditionBuilder.create().where('deletedAt', '$isnull').where('createdAt', '$between', ['2023-01-01', '2023-12-31']).build()
-
-      const fieldMapping: FieldNameMapping = {
-        deletedAt: 'deleted_at',
-        createdAt: 'created_at',
-      }
-
-      const result = adapter.serialize(condition, { fieldMapping })
-
-      expect(result).toEqual({
-        $and: [{ deleted_at: null }, { created_at: { $gte: '2023-01-01', $lte: '2023-12-31' } }],
-      })
-    })
-  })
-
   describe('Round-trip with field mapping', () => {
     it('deserializes and then serializes with consistent field mapping', () => {
       const kendoAdapter = new KendoFilterAdapter()
-      const mikroAdapter = new MikroOrmConditionAdapter()
 
       const kendoFilter = {
         logic: 'and' as const,
@@ -216,7 +131,7 @@ describe('Field Name Mapping', () => {
         emailAddress: 'email_address',
       }
 
-      const condition = kendoAdapter.deserialize(kendoFilter, { fieldMapping: deserializeMapping }).build()
+      const condition = kendoAdapter.deserialize(kendoFilter, { fields: deserializeMapping, types: { userId: 'number' } }).build()
 
       // Verify internal representation uses camelCase
       expect(condition).toEqual({
@@ -226,7 +141,7 @@ describe('Field Name Mapping', () => {
         ],
       })
 
-      const mikroQuery = mikroAdapter.serialize(condition, { fieldMapping: serializeMapping })
+      const mikroQuery = forMikroOrm('postgres', condition, serializeMapping)
 
       // Verify final query uses snake_case
       expect(mikroQuery).toEqual({

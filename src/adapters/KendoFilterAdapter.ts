@@ -1,8 +1,26 @@
 import { Condition, ConditionBuilder, ConditionGroup } from '../builder'
-import { SimpleValue } from '../builder/interfaces/types'
-import { escapeLikeValue, mapFieldName } from '../utils'
+import { SimpleValue, SimpleValueArray } from '../builder/interfaces/types'
+import {
+  ConditionInputError,
+  describe,
+  escapeLikeValue,
+  fieldResolver,
+  isUnusableValue,
+  MAX_NESTING_DEPTH,
+  quote,
+  readClientValue,
+  refuseNul,
+  requireLevel,
+  validateCondition,
+  writeNumber,
+} from '../utils'
 
-import { IConditionDeserializer, IDeserializationOptions } from './interfaces/IConditionAdapter'
+import { FieldType, IConditionDeserializer, IDeserializationLimits, IDeserializationOptions } from './interfaces/IConditionAdapter'
+
+// SQL Server takes the fewest parameters of the four databases: 2098 in a query. No value of a filter costs more than one,
+// so 98 are left for the query of the service. SQLite takes a long list, but only about 1000 tests: a service with SQLite
+// needs a lower limit (docs/adr/0007-one-limit-for-the-size-of-a-filter.md)
+const DEFAULT_MAX_VALUES = 2000
 
 /**
  * Kendo UI DataSource filter format
@@ -67,30 +85,77 @@ export type KendoOperator =
   | 'isnotnullorempty' // Is not null or empty
   | 'in' // In array
 
-type KendoConverter = (field: string, value: unknown) => Condition
+/** Gives a value of the client the type of its field. */
+type ReadValue = (value: unknown) => unknown
+
+type KendoConverter = (field: string, value: unknown, read: ReadValue) => Condition
+
+/** One reading of a filter. `valuesLeft` counts down. */
+interface IReading {
+  nameOf: (clientName: string) => string
+  typeOf: (clientName: string) => FieldType | undefined
+  maxDepth: number
+  maxValues: number
+  valuesLeft: number
+}
 
 function escapedText(operator: KendoOperator, field: string, value: unknown): string {
-  const text = String(value)
   if (value === undefined || typeof value === 'object') {
-    throw new Error(`Kendo '${operator}' filter for field '${field}' requires a value (string|number|boolean)`)
+    throw new ConditionInputError(`Kendo '${operator}' filter for field ${quote(field)} requires a value (string|number|boolean)`)
   }
-  return escapeLikeValue(text)
+  // The condition gets a text, so its own check lets it pass, and the query would search for the word NaN or Infinity
+  if (isUnusableValue(value)) {
+    throw new ConditionInputError(`Kendo '${operator}' filter for field ${quote(field)} requires a finite number, got ${String(value)}`)
+  }
+  refuseNul(value, `Kendo '${operator}' filter for field ${quote(field)}`)
+  // eslint-disable-next-line @typescript-eslint/no-base-to-string -- the first check leaves no object
+  return escapeLikeValue(typeof value === 'number' ? writeNumber(value) : String(value))
+}
+
+/** They compare with a text, also `isempty` and its kin. MySQL and SQL Server read the empty text as 0 for a column of numbers. */
+const TEXT_OPERATORS: ReadonlySet<string> = new Set<KendoOperator>([
+  'contains',
+  'doesnotcontain',
+  'startswith',
+  'doesnotstartwith',
+  'endswith',
+  'doesnotendwith',
+  'isempty',
+  'isnotempty',
+  'isnullorempty',
+  'isnotnullorempty',
+])
+
+function valueReader(operator: string, field: string, type: FieldType | undefined): ReadValue {
+  const place = `Kendo '${operator}' filter for field ${quote(field)}`
+  if (type !== undefined && type !== 'text' && TEXT_OPERATORS.has(operator)) {
+    throw new ConditionInputError(`${place} is for text, and the field has the type '${type}'`)
+  }
+  // `gt` and its kin take no boolean. As the text '1' it would get past the check of the condition
+  const takesBoolean = operator === 'eq' || operator === 'neq'
+  return (value) => (typeof value === 'boolean' && !takesBoolean ? value : readClientValue(type, value, place))
 }
 
 const KENDO_CONVERTERS: Record<string, KendoConverter> = {
-  eq: (field, value) => (value === null ? { field, op: '$isnull' } : { field, op: '$eq', value: value as SimpleValue }),
-  neq: (field, value) => (value === null ? { field, op: '$notnull' } : { field, op: '$ne', value: value as SimpleValue }),
-  gt: (field, value) => ({ field, op: '$gt', value: value as SimpleValue }),
-  gte: (field, value) => ({ field, op: '$gte', value: value as SimpleValue }),
-  lt: (field, value) => ({ field, op: '$lt', value: value as SimpleValue }),
-  lte: (field, value) => ({ field, op: '$lte', value: value as SimpleValue }),
-  in: (field, value) => {
+  eq: (field, value, read) => (value === null ? { field, op: '$isnull' } : { field, op: '$eq', value: read(value) as SimpleValue }),
+  neq: (field, value, read) => (value === null ? { field, op: '$notnull' } : { field, op: '$ne', value: read(value) as SimpleValue }),
+  gt: (field, value, read) => ({ field, op: '$gt', value: read(value) as SimpleValue }),
+  gte: (field, value, read) => ({ field, op: '$gte', value: read(value) as SimpleValue }),
+  lt: (field, value, read) => ({ field, op: '$lt', value: read(value) as SimpleValue }),
+  lte: (field, value, read) => ({ field, op: '$lte', value: read(value) as SimpleValue }),
+  in: (field, value, read) => {
     // Client-controlled input: validate here so garbage fails with a clear
     // message instead of producing a malformed condition
     if (!Array.isArray(value) || !value.every((v) => typeof v === 'string' || typeof v === 'number')) {
-      throw new Error(`Kendo 'in' filter for field '${field}' requires an array of strings or numbers`)
+      throw new ConditionInputError(`Kendo 'in' filter for field ${quote(field)} requires an array of strings or numbers`)
     }
-    return { field, op: '$in', value }
+    const values = value.map(read)
+    if (values.some((one) => one instanceof Date)) {
+      throw new ConditionInputError(
+        `Kendo 'in' filter for field ${quote(field)} takes days such as '2026-03-01' and no moments: a condition holds no Date in a list`
+      )
+    }
+    return { field, op: '$in', value: values as SimpleValueArray }
   },
   // Negated pattern operators use $notilike so that an operator and its
   // negation stay case-insensitive symmetrically
@@ -104,74 +169,109 @@ const KENDO_CONVERTERS: Record<string, KendoConverter> = {
   isnotnull: (field) => ({ field, op: '$notnull' }),
   isempty: (field) => ({ field, op: '$eq', value: '' }),
   isnotempty: (field) => ({ field, op: '$ne', value: '' }),
-  isnullorempty: (field) =>
-    ({
-      $or: [
-        { field, op: '$isnull' },
-        { field, op: '$eq', value: '' },
-      ],
-    }) as ConditionGroup,
-  isnotnullorempty: (field) =>
-    ({
-      $and: [
-        { field, op: '$notnull' },
-        { field, op: '$ne', value: '' },
-      ],
-    }) as ConditionGroup,
+  isnullorempty: (field) => ({
+    $or: [
+      { field, op: '$isnull' },
+      { field, op: '$eq', value: '' },
+    ],
+  }),
+  isnotnullorempty: (field) => ({
+    $and: [
+      { field, op: '$notnull' },
+      { field, op: '$ne', value: '' },
+    ],
+  }),
+}
+
+/** The limits of `given`, and those of `defaults` where it has none. */
+function readLimits(given: IDeserializationLimits, defaults: Required<IDeserializationLimits>): Required<IDeserializationLimits> {
+  return {
+    maxDepth: readLimit('maxDepth', given.maxDepth, MAX_NESTING_DEPTH) ?? defaults.maxDepth,
+    maxValues: readLimit('maxValues', given.maxValues, Number.MAX_SAFE_INTEGER) ?? defaults.maxValues,
+  }
+}
+
+function readLimit(name: string, value: number | undefined, max: number): number | undefined {
+  if (value !== undefined && !(Number.isInteger(value) && value >= 1 && value <= max)) {
+    throw new Error(`Option '${name}' must be a whole number from 1 to ${max}, got ${describe(value)}`)
+  }
+  return value
+}
+
+/** A filter without a value counts too: thousands of them are also too much for a query. */
+function countValues(condition: Condition): number {
+  return 'value' in condition && Array.isArray(condition.value) ? Math.max(condition.value.length, 1) : 1
 }
 
 /**
- * Adapter to convert Kendo UI DataSource filter to ConditionGroup
+ * Adapter to convert Kendo UI DataSource filter to ConditionBuilder
  *
- * Converts Kendo UI filter format to the internal ConditionGroup format.
  * Supports both simple filters and composite filters with nested logic.
  *
  * @example
  * const adapter = new KendoFilterAdapter()
- * const kendoFilter = {
+ * const kendoFilter: KendoFilter = {
  *   logic: 'and',
  *   filters: [
  *     { field: 'name', operator: 'eq', value: 'John' },
  *     { field: 'age', operator: 'gt', value: 25 }
  *   ]
  * }
- * const conditionGroup = adapter.deserialize(kendoFilter)
+ * const builder = adapter.deserialize(kendoFilter, { fields: ['name', 'age'] })
  */
 export class KendoFilterAdapter implements IConditionDeserializer<KendoFilter> {
+  readonly #limits: Required<IDeserializationLimits>
+
+  /**
+   * @param limits - The limits for every filter that this adapter reads. A call of `deserialize()` can set its own
+   */
+  public constructor(limits: IDeserializationLimits = {}) {
+    this.#limits = readLimits(limits, { maxDepth: MAX_NESTING_DEPTH, maxValues: DEFAULT_MAX_VALUES })
+  }
+
   /**
    * Convert Kendo filter to ConditionBuilder
    * @param filter - The Kendo filter to deserialize
-   * @param options - Deserialization options including field mapping
+   * @param options - The fields that the client may send, their types, and the limits for its filter
    */
-  public deserialize(filter: KendoFilter, options?: IDeserializationOptions): ConditionBuilder {
-    let result: Condition
-    if (this.#isCompositeFilter(filter)) {
-      result = this.#convertCompositeFilter(filter, options)
-    } else {
-      result = this.#convertSimpleFilter(filter, options)
-    }
+  public deserialize(filter: KendoFilter, options: IDeserializationOptions): ConditionBuilder {
+    const { nameOf: resolve, typeOf } = fieldResolver(options)
+    const { maxDepth, maxValues } = readLimits(options, this.#limits)
+    const read = (nameOf: IReading['nameOf']): Condition =>
+      this.#convert(filter, { nameOf, typeOf, maxDepth, maxValues, valuesLeft: maxValues }, maxDepth)
 
-    return ConditionBuilder.from(result)
+    // An error of this check names the field as the client sent it. After the renaming it would show an internal name
+    validateCondition(read((clientName) => clientName))
+    return ConditionBuilder.from(read(resolve))
+  }
+
+  #convert(filter: KendoFilter | null, reading: IReading, levelsLeft: number): Condition {
+    if (!filter) {
+      throw new ConditionInputError(`Kendo filter must be an object, got ${describe(filter)}`)
+    }
+    return this.#isCompositeFilter(filter) ? this.#convertCompositeFilter(filter, reading, levelsLeft) : this.#convertSimpleFilter(filter, reading)
   }
 
   #isCompositeFilter(filter: KendoFilter): filter is IKendoGroup {
-    return 'logic' in filter && 'filters' in filter
+    const { field, operator, logic, filters } = filter as Partial<IKendoItem & IKendoGroup>
+    const isItem = (field ?? operator ?? null) !== null
+    const isGroup = (logic ?? filters ?? null) !== null
+    if (isItem && isGroup) {
+      const which = typeof field === 'string' ? `for field ${quote(field)}` : "with 'field' or 'operator'"
+      throw new ConditionInputError(`Kendo filter ${which} must not contain 'logic' or 'filters'`)
+    }
+    return isGroup
   }
 
-  #convertCompositeFilter(filter: IKendoGroup, options?: IDeserializationOptions): ConditionGroup {
+  #convertCompositeFilter(filter: IKendoGroup, reading: IReading, levelsLeft: number): ConditionGroup {
+    requireLevel(levelsLeft, reading.maxDepth)
     if (!Array.isArray(filter.filters)) {
-      throw new Error("Kendo composite filter requires 'filters' to be an array")
+      throw new ConditionInputError("Kendo composite filter requires 'filters' to be an array")
     }
     if (filter.logic !== 'and' && filter.logic !== 'or') {
-      throw new Error(`Kendo composite filter requires 'logic' to be 'and' or 'or', got '${String(filter.logic)}'`)
+      throw new ConditionInputError(`Kendo composite filter requires 'logic' to be 'and' or 'or', got ${describe(filter.logic)}`)
     }
-    const conditions = filter.filters.map((f) => {
-      if (this.#isCompositeFilter(f)) {
-        return this.#convertCompositeFilter(f, options)
-      } else {
-        return this.#convertSimpleFilter(f, options)
-      }
-    })
+    const conditions = filter.filters.map((f) => this.#convert(f, reading, levelsLeft - 1))
 
     if (filter.logic === 'and') {
       return { $and: conditions }
@@ -180,23 +280,27 @@ export class KendoFilterAdapter implements IConditionDeserializer<KendoFilter> {
     }
   }
 
-  #convertSimpleFilter(filter: IKendoItem, options?: IDeserializationOptions): Condition {
+  #convertSimpleFilter(filter: IKendoItem, reading: IReading): Condition {
     if (typeof filter.field !== 'string' || filter.field.trim().length === 0) {
-      throw new Error("Kendo filter requires 'field' to be a non-empty string")
+      throw new ConditionInputError("Kendo filter requires 'field' to be a non-empty string")
     }
     if (typeof filter.operator !== 'string') {
-      throw new Error(`Kendo filter for field '${filter.field}' requires 'operator' to be a string`)
+      throw new ConditionInputError(`Kendo filter for field ${quote(filter.field)} requires 'operator' to be a string`)
     }
 
-    const value: unknown = filter.value
-    const field = mapFieldName(filter.field, options)
-    const operator = filter.operator.toLowerCase() as KendoOperator
-
-    const converter = KENDO_CONVERTERS[operator]
-    if (!converter) {
-      throw new Error(`Unsupported Kendo operator: ${filter.operator}`)
+    const operator = filter.operator.toLowerCase()
+    if (!Object.hasOwn(KENDO_CONVERTERS, operator)) {
+      throw new ConditionInputError(`Unsupported Kendo operator: ${quote(filter.operator, '')} (field ${quote(filter.field)})`)
     }
 
-    return converter(field, value)
+    const read = valueReader(operator, filter.field, reading.typeOf(filter.field))
+    const condition = KENDO_CONVERTERS[operator](reading.nameOf(filter.field), filter.value, read)
+    reading.valuesLeft -= countValues(condition)
+    if (reading.valuesLeft < 0) {
+      throw new ConditionInputError(
+        `Kendo filter has more than ${reading.maxValues} values, a test without a value counted as one (field ${quote(filter.field)})`
+      )
+    }
+    return condition
   }
 }

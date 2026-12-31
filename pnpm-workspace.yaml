@@ -1,4 +1,11 @@
+packages:
+  - tests/mikro-orm-7
+
 onlyBuiltDependencies:
   - '@swc/core'
   - better-sqlite3
   - esbuild
+
+# MikroORM pins older versions of mysql2, in which a value can become SQL. docs/upgrading-to-3.0.md asks a service for the same
+overrides:
+  mysql2: $mysql2
