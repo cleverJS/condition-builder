@@ -24,13 +24,21 @@ The steps of a release are in `docs/development.md`, "Release".
 
 ## Peer packages
 
-- **`knex`, `kysely` and `@mikro-orm/core` are optional peers, and a service installs only the one it uses.** One
-  value import of them at the top of a file makes that package mandatory for every service: the import of the
-  library then fails where the package is missing. The way to load them is in `.claude/rules/adapters.md`.
-- The peer ranges are wide on purpose. To narrow one is a breaking change. The dev dependencies say which versions
-  the tests run with.
+- **`knex`, `kysely`, `@mikro-orm/core` and `mysql2` are optional peers, and a service installs only what it uses.**
+  One value import of the first three at the top of a file makes that package mandatory for every service: the
+  import of the library then fails where the package is missing. The way to load them is in `.claude/rules/adapters.md`.
+- **A range begins at the version in which the known faults are fixed.** When Knex, Kysely, MikroORM or `mysql2` gets
+  a new advisory, raise the range, and say so in the changelog and the upgrade page. To narrow a range is a breaking
+  change. `mysql2` is an optional peer for this reason only: no code loads it.
+- **Look for faults in the advisories of each repository,** `github.com/<owner>/<repo>/security/advisories`. OSV and
+  `npm audit` miss most of them: many have a GHSA number and no CVE.
+- **The suite runs on the lowest versions of the ranges too,** in a copy, before a range changes. The dev
+  dependencies are the newest ones, so a green run in the repository says nothing about the lowest.
+- MikroORM brings a `mysql2` of its own, below the range. So a service with MikroORM on MySQL must override it, and
+  the upgrade page says how. Try an install with npm and with pnpm when the range of `mysql2` moves.
 - `engines` asks for Node.js 22.17, because MikroORM 7 does. The Kysely adapter also loads an ES module with
   `require()`, which needs 22.12. A second CI job runs on exactly 22.17.0, so do not use an API that is newer.
+- The library uses `Intl.NumberFormat`, in `utils/client-value.ts`. Every official build of Node.js has it.
 - MikroORM 7 is a dev dependency of the workspace package `tests/mikro-orm-7`, never of the root: the root has
   version 6, and one package cannot hold both.
 - `pnpm-lock.yaml` changes together with `package.json`. CI installs with `--frozen-lockfile`.

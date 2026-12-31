@@ -168,7 +168,7 @@ This selects the admins of two departments, and the managers from level 3.
 
 A `FieldBuilder` has one more method, `and()`. It returns the builder and adds nothing.
 
-**A pattern** is text in which `%` stands for any characters and `_` for one character. To search for text that a user typed, escape it first. Otherwise a `%` in it matches everything:
+**A pattern** is text in which `%` stands for any characters and `_` for one character. A backslash makes the next character literal, and a single backslash at the end means a backslash. To search for text that a user typed, escape it first. Otherwise a `%` in it matches everything:
 
 ```typescript
 import { ConditionBuilder, escapeLikeValue } from '@cleverjs/condition-builder'
@@ -182,7 +182,7 @@ On other databases than PostgreSQL, `$ilike` is an ordinary `LIKE`, and the colu
 
 **A row whose field is `NULL`** is selected only by `isNull()`. `ne('x')`, `notIn([...])`, `notBetween(...)` and `notLike(...)` leave it out, as SQL does. When you want these rows too, write `.orGroup((g) => g.where('status').ne('x').where('status').isNull())` in place of `.where('status').ne('x')`.
 
-**Other values** are refused: a `bigint`, an object, a `Buffer`, an entity of an ORM, an expression of a query builder. [Values a condition cannot hold](condition-format.md#values-a-condition-cannot-hold) says what to write for each.
+**Other values** are refused: `NaN`, an infinity, an invalid `Date`, a `bigint`, an object, a `Buffer`, an entity of an ORM, an expression of a query builder. [Values a condition cannot hold](condition-format.md#values-a-condition-cannot-hold) says what to write for each.
 
 ## Test for NULL
 

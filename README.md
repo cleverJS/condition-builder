@@ -61,10 +61,11 @@ const condition = ConditionBuilder.create({ id: 7, status: ['active', 'invited']
 
 - **A client cannot name a column that you did not allow.** The adapter for client filters demands the list of fields, and the field of a sort is checked with the same list.
 - **A client's filter cannot widen the server's conditions.** What you add to a condition after reading a filter always narrows it, also when the filter is an `or`.
+- **A client does not choose the type of a value.** A number or a boolean of a filter reaches the query as text, unless you name the [type of its field](docs/client-filters.md#give-a-value-its-type). So a client cannot make a database convert a column of text by sending a number.
 - **Text from a user is searched as text.** `%`, `_` and `[` are escaped, and the Knex and Kysely adapters tell each database how to read the escape. Through MikroORM this has [limits](docs/adapters.md#text-search-through-mikroorm).
 - **One condition selects the same rows through every adapter.** The tests run each condition through the adapters on PostgreSQL, MySQL, SQL Server and SQLite, and compare the rows. Where the databases themselves differ, as in letter case, [one list](docs/adapters.md#what-differs-between-the-databases) says so.
 - **A bad filter is told apart from a bug.** Wrong input throws an error class of its own, so a service can answer 400 for the first and 500 for the second.
-- **A large filter can be limited,** in depth and in the number of values.
+- **A large filter is refused.** The depth and the number of values have limits, and you can set both.
 - **TypeScript checks the field names and the values** when you build conditions in code.
 
 ## Install
@@ -89,7 +90,7 @@ You need Node.js 22.17 or later. The package is in GitHub Packages, which asks f
    pnpm add @cleverjs/condition-builder
    ```
 
-Knex (3.0 or later), Kysely (0.27 or later) and MikroORM (`@mikro-orm/core` 6.0 or later) are optional peer packages. Install only the one that you use. The adapter of a package that is missing throws when you create it. The type declarations name types of Knex and of MikroORM. Without one of the two, compile with `skipLibCheck: true`, as most projects do, or TypeScript reports the missing package.
+Knex (3.0.1 or later), Kysely (0.28.18 or later in line 0.28, and 0.29.7 or later) and MikroORM (`@mikro-orm/core` 6.6.22 or later in line 6, 7.2.17 or later in line 7) are optional peer packages. Install only the one that you use. The MySQL driver `mysql2`, where a service has it, must be 3.26.7 or later. These are the versions in which the known faults are fixed, with two exceptions in line 6 of MikroORM: [Upgrading to 3.0](docs/upgrading-to-3.0.md#raise-what-the-library-needs) names them, and a step for MikroORM on MySQL. The adapter of a package that is missing throws when you create it. The type declarations name types of Knex and of MikroORM. Without one of the two, compile with `skipLibCheck: true`, as most projects do, or TypeScript reports the missing package.
 
 The package is CommonJS. Named imports, as in the example, also work in a service that runs as ES modules.
 

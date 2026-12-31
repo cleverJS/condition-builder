@@ -58,13 +58,15 @@ holds what a change of the code must keep.
 
 | What | Throws |
 |---|---|
-| reads data: `from()`, the constructor with a condition, `addCondition()`, `validateCondition()`, `validateConditionItem()`, `pruneEmptyGroups()`, `deserialize()`, `resolveField()`, and the check of the condition in `serialize()` and in its applier | `ConditionInputError` |
+| reads data: `from()`, the constructor with a condition, `addCondition()`, `validateCondition()`, `validateConditionItem()`, `pruneEmptyGroups()`, `deserialize()`, `resolveField()`, `resolveValue()`, and the check of the condition in `serialize()` and in its applier | `ConditionInputError` |
 | is written in code: `create()`, `where()` in all forms, the methods of `where(field)`, `andGroup()`, `orGroup()`; a wrong option such as `fields`, `dialect` or a limit; what an adapter cannot write, and a dialect that is not the one of the query | plain `Error` |
 
 - Around the reading of a request, services answer `ConditionInputError` with a 400 and show its text to the client.
   So a call that is written in code must never throw it. `.where('tenantId').eq(undefined)` as a 400 would be a bug
   that nobody looks at, and its text would show the client an internal name.
 - Every new `throw` goes into one of the two tables of `tests/condition-input-error.test.ts`.
+- **A message repeats a text that can come from a client only through `quote()`,** which cuts it after 1000
+  characters. Repeated in full, a text of a megabyte fills the answer and the log.
 - The text names the place and the field: `condition.$and[0] (field 'age'): …`. For a client's filter it names the
   field as the client sent it, never the name behind a map, and it never lists the allowed names.
 - Do not turn one class into the other with `try`/`catch`. Pass the kind of error to the shared check.

@@ -35,6 +35,8 @@ pnpm build && pnpm check:package                      # dist/, then the packed l
   or a `Map`.
 - **Never let a field name from a client reach a condition around the list `fields`,** and never give that list a
   default. → `docs/adr/0004-deserialize-demands-the-list-of-fields.md`
+- **Never let the type that a client chose for a value reach a condition.** The server chooses it: `types`, or text.
+  → `docs/adr/0006-the-server-chooses-the-type-of-a-clients-value.md`
 - **Never throw `ConditionInputError` for a mistake in the calling code.** It is for data that was read: a filter, a
   stored condition. Around the reading of a request, services answer it with a 400 and show its text to the client.
   `create()`, `where()` and the methods of `where(field)` throw a plain `Error`.
@@ -55,7 +57,7 @@ pnpm build && pnpm check:package                      # dist/, then the packed l
 | Working on | Read first |
 | --- | --- |
 | `src/utils/`, `src/builder/`: the check, field names, the two kinds of error, a new operator | `.claude/rules/conditions.md` |
-| `src/adapters/`, `src/utils/dialect.ts`, `src/utils/escape-like.ts`: an SQL adapter, the dialect, patterns, the Kendo adapter | `.claude/rules/adapters.md` |
+| `src/adapters/`, `src/utils/dialect.ts`, `escape-like.ts`, `client-value.ts`: an SQL adapter, the dialect, patterns, the Kendo adapter, a client's value | `.claude/rules/adapters.md` |
 | Code that looks strange, text search, a new version of Knex, Kysely or MikroORM | `docs/library-workarounds.md` |
 | A test, the test databases | `.claude/rules/testing.md` |
 | `package.json`, `src/index.ts`, `.swcrc`, a `tsconfig`, `scripts/`, a workflow, a release | `.claude/rules/packaging.md` |

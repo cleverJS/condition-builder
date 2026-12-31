@@ -251,10 +251,12 @@ const plainKnex = ({ knex }: ILiveDatabase): IKnexQueries => ({
 
 function mikroOrmKnex({ orm, entity }: IMikroOrm): IKnexQueries {
   const builder = () => (orm.em.fork() as unknown as SqlEntityManager).createQueryBuilder<IRow>(entity)
+  // MikroORM 6 brings its own Knex. The types of two versions of Knex do not fit each other, the queries do
+  const own = (query: unknown): Knex.QueryBuilder => query as Knex.QueryBuilder
   return {
-    select: () => builder().select('id').getKnexQuery(),
-    update: (qty) => builder().update({ qty }).getKnexQuery(),
-    remove: () => builder().delete().getKnexQuery(),
+    select: () => own(builder().select('id').getKnexQuery()),
+    update: (qty) => own(builder().update({ qty }).getKnexQuery()),
+    remove: () => own(builder().delete().getKnexQuery()),
   }
 }
 

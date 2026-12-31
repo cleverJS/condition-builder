@@ -68,7 +68,8 @@ src/
     ├── deep-clone.ts                the copy that the builder and from() make of what they get
     ├── operator-sets.ts             the operators in sets. The check and the adapters decide by the set
     ├── condition-input-error.ts     ConditionInputError
-    ├── field-mapping.ts             fieldMapping of serialize(), fields of deserialize(), resolveField()
+    ├── field-mapping.ts             fieldMapping of serialize(), fields and types of deserialize(), resolveField(), resolveValue()
+    ├── client-value.ts              the type of a client's value: text, or what types names
     ├── escape-like.ts               escapeLikeValue(), the pattern form for SQL Server
     └── dialect.ts                   the database names, LIKE or ILIKE
 tests/
@@ -88,7 +89,7 @@ Code that looks strange may work around a fault of a library. [Library workaroun
 **One condition selects the same rows through every adapter.** This is the promise of the library, and `tests/adapter-parity.test.ts` holds it. Each row of its table is a condition. It runs through Knex and Kysely on four databases. On PostgreSQL, MySQL and SQL Server it also runs through MikroORM 6 and 7, through Knex on a MikroORM 6 query and through the Kysely of MikroORM 7. The selected rows are compared with a small model in `tests/support/condition-model.ts`, which is written from [Building conditions](building-conditions.md) and [The condition format](condition-format.md) and not from the adapters.
 
 - A new operator, a new kind of value or a new Kendo operator needs a row in that table.
-- An operator also needs a row in both operator tables of `tests/condition-input.test.ts`, and a Kendo operator one in `tests/kendo-filter-adapter.test.ts`. A test fails when an operator is missing in one of them.
+- An operator also needs a row in both operator tables of `tests/condition-input.test.ts`, and a Kendo operator one in `tests/kendo-filter-adapter.test.ts`. A test fails when an operator is missing in one of them. A Kendo operator also needs a row in `tests/support/kendo-model.ts`, the model behind the random filters of `tests/hostile-filters.test.ts`, and no test demands that one.
 - Compare rows, not the text of a query. A query can look right and select the wrong rows.
 - A test with "known defect" in its name expects today's wrong result. It fails when the defect is fixed, and then the test and its [entry](library-workarounds.md) go.
 
@@ -109,7 +110,7 @@ Where a new rule goes inside that file decides which error a service gets. A rul
 **Field names and values can come from a client.**
 
 - Never look a field name up through the prototype chain. Use `Object.hasOwn()`, or a `Map`: a field named `constructor` must not find a function.
-- Throw `ConditionInputError` from what reads data: `deserialize()`, `resolveField()`, `from()`, `addCondition()`, `validateCondition()`, and the check of the condition in `serialize()` and in its applier. Throw a plain `Error` from a call that is written in code, such as `create()`, `where()` and the methods of `where(field)`. Throw it also for a wrong option, for what an adapter cannot write, and for a dialect that is not the one of the query. The class says that data is wrong, not whose data. Around the reading of a request a service answers it with a 400 and shows its text to the client, so a call that is written in code must never throw it. From `serialize()` it means a condition that the service wrote itself, and stays a 500. `tests/condition-input-error.test.ts` holds which is which.
+- Throw `ConditionInputError` from what reads data: `deserialize()`, `resolveField()`, `resolveValue()`, `from()`, `addCondition()`, `validateCondition()`, and the check of the condition in `serialize()` and in its applier. Throw a plain `Error` from a call that is written in code, such as `create()`, `where()` and the methods of `where(field)`. Throw it also for a wrong option, for what an adapter cannot write, and for a dialect that is not the one of the query. The class says that data is wrong, not whose data. Around the reading of a request a service answers it with a 400 and shows its text to the client, so a call that is written in code must never throw it. From `serialize()` it means a condition that the service wrote itself, and stays a 500. `tests/condition-input-error.test.ts` holds which is which.
 - An error for a filter names the field as the client sent it, never the name it is mapped to.
 
 **The peer packages stay optional.** A service installs only the query library that it uses. So no file of `src/` may load `knex`, `kysely` or `@mikro-orm/core` when the package is imported.
@@ -117,6 +118,8 @@ Where a new rule goes inside that file decides which error a service gets. A rul
 - Take their types with `import type`.
 - Where a value of the package is needed, as `sql` of Kysely, load it with `require()` in a `try`, and throw in the constructor of the adapter when it is missing.
 - `pnpm check:package` proves this on the built package.
+
+**A known fault in a peer package raises the version that the library demands.** When Knex, Kysely, MikroORM or `mysql2` gets a new advisory, the range in `peerDependencies` moves to the version that fixes it. Look in the security advisories of each repository on GitHub: OSV and `npm audit` do not show most of them. A narrower range is a breaking change for a service that is below it, so the changelog and the upgrade page name it. Before a range changes, run the suite once on the lowest versions that it allows, in a copy of the repository: the dev dependencies are the newest ones.
 
 **The build stays CommonJS with the hint for named imports.** `.swcrc` sets `exportInteropAnnotation` and has no `jsc.minify`: see [Minifying removes the names of the exports](library-workarounds.md#minifying-removes-the-names-of-the-exports). Do not add a second build for ES modules. Two copies of the package in one process would not share their classes, and `instanceof ConditionInputError` would fail between them.
 
@@ -129,7 +132,7 @@ Change the document in the same commit as the code. Otherwise the two drift apar
 | Anything a service notices: behaviour, types, errors, peer ranges, the Node.js version | [CHANGELOG.md](../CHANGELOG.md), `AGENTS_INSTRUCTION.md` |
 | `create()`, `where()`, the groups, an operator, `build()`, what the builder refuses | [building-conditions.md](building-conditions.md) |
 | The shape or the meaning of a condition, the check, `from()` | [condition-format.md](condition-format.md) |
-| `KendoFilterAdapter`, `fields`, `resolveField()`, the limits, `ConditionInputError` | [client-filters.md](client-filters.md) |
+| `KendoFilterAdapter`, `fields`, `types`, `resolveField()`, `resolveValue()`, the limits, `ConditionInputError` | [client-filters.md](client-filters.md) |
 | An SQL adapter, `dialect`, `fieldMapping`, text search, the registry | [adapters.md](adapters.md) |
 | The interfaces of an adapter, the exported helpers for one | [custom-adapters.md](custom-adapters.md) |
 | A workaround for a fault of a library or a database, or the tested version of one | [library-workarounds.md](library-workarounds.md) |

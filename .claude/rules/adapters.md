@@ -3,6 +3,7 @@ paths:
   - "src/adapters/**/*"
   - "src/utils/dialect.ts"
   - "src/utils/escape-like.ts"
+  - "src/utils/client-value.ts"
 ---
 
 # Adapters
@@ -41,13 +42,16 @@ to throw is the table "Two kinds of error" in `.claude/rules/conditions.md`.
 
 - Knex and Kysely write `like ? escape ?` for every pattern, with the backslash as a parameter. SQLite and SQL
   Server have no escape character unless the query names one.
+- **Every pattern goes through `completeLikePattern()` on its way into a query,** or through `toMssqlLikePattern()`,
+  which gives the same rows. A last backslash that escapes nothing then means a backslash on every database. The
+  condition keeps the pattern as it was written: only the query changes.
 - **Read `docs/library-workarounds.md`, section "MikroORM", before you touch `#convertPattern()` or
   `toMssqlLikePattern()`.** MikroORM writes no `ESCAPE`. The adapter therefore rewrites the escapes for `'mssql'` and
   throws for a backslash with `'sqlite'`.
 - **Do not replace the rewrite with `raw('? like ? escape ?')`.** MikroORM sends the parameters of a raw fragment to
   SQL Server as `varchar`, and text outside the code page of the database then matches the wrong rows.
 - The negation of a pattern goes around the whole MikroORM filter. Inside a property, MikroORM 6 refuses `$not`, and
-  MikroORM 7 writes SQL that the database refuses.
+  MikroORM 7 gives the right rows only from 7.2.17 on.
 
 ## The Kendo adapter reads a client
 
@@ -61,9 +65,15 @@ Everything in its input can be hostile: the field, the operator, the value, the 
   the values, lives in `IReading`, which is new for each of the two. A counter outside it counts twice.
 - **A converter that changes the value checks its type first,** as `escapedText()` does. After the change the shared
   check sees only the result: text made from an object looks like any other text.
-- **A new option** is declared in `IDeserializationOptions` in `interfaces/IConditionAdapter.ts`, because services
-  call through the interface. A wrong value of it throws a plain `Error` before the filter is read, as `readLimit()`
-  does. `maxDepth` and `maxValues` are checked while the filter is read, not after the tree is built.
+- **The type of a client's value comes from the server:** from `types`, and text without it. Never let the JSON
+  type of a value reach the condition. A number for a column of text makes SQL Server convert the column, and the
+  answer then depends on rows that the caller may not see (`docs/adr/0006-the-server-chooses-the-type-of-a-clients-value.md`).
+  `readClientValue()` in `utils/client-value.ts` is the one reader, also behind the exported `resolveValue()`.
+- **A new option** is declared in `interfaces/IConditionAdapter.ts`, because services call through the interface. A
+  limit for the size goes into `IDeserializationLimits`, which the constructor takes too. What belongs to a route,
+  as `fields` and `types`, goes into `IDeserializationOptions` only: the constructor must not take it. A wrong
+  value throws a plain `Error` before the filter is read, as `readLimit()` does. `maxDepth` and `maxValues` are
+  checked while the filter is read, not after the tree is built.
 - Look an operator up with `Object.hasOwn(KENDO_CONVERTERS, operator)`. The operator `__proto__` must end in the
   usual "Unsupported Kendo operator".
 - Text goes through `escapeLikeValue()`. The negated text operators use `$notilike`, so that an operator and its

@@ -4,20 +4,20 @@
 
 ## Package overview
 
-Builds a `WHERE` condition as a plain object (`Condition`), checks it, and turns it into a query of Knex, Kysely or MikroORM. Reads Kendo UI grid filters from a client. CommonJS; named imports also work from ES modules. Node.js 22.17 or later. Optional peers, install only what the service uses: `knex` >=3.0.0, `kysely` >=0.27.0, `@mikro-orm/core` >=6.0.0. One entry point:
+Builds a `WHERE` condition as a plain object (`Condition`), checks it, and turns it into a query of Knex, Kysely or MikroORM. Reads Kendo UI grid filters from a client. CommonJS; named imports also work from ES modules. Node.js 22.17 or later. Optional peers, install only what the service uses: `knex` >=3.0.1, `kysely` ^0.28.18 or >=0.29.7, `@mikro-orm/core` ^6.6.22 or >=7.2.17, and `mysql2` >=3.26.7 where the service has it. Lower versions have known faults. With MikroORM on MySQL, override `mysql2` in the service (npm: `overrides` in `package.json`; pnpm 10.5 or later: `overrides` in `pnpm-workspace.yaml`; an older pnpm: `pnpm.overrides` in `package.json`): MikroORM brings an older one, and no install reports it. One entry point:
 
 ```ts
 import {
   ConditionBuilder, CB, FieldBuilder, // CB is a second name for ConditionBuilder
   KendoFilterAdapter, KnexConditionAdapter, KyselyConditionAdapter, MikroOrmConditionAdapter,
   ConditionAdapterRegistry, createConditionAdapterRegistry, AdapterType, EKendoOperator,
-  ConditionInputError, resolveField, escapeLikeValue,
+  ConditionInputError, resolveField, resolveValue, escapeLikeValue,
   validateCondition, validateConditionItem, pruneEmptyGroups, isConditionGroup, mapFieldName,
 } from '@cleverjs/condition-builder'
 import type {
   Condition, ConditionGroup, ConditionItem, WhereDescriptor, Operator, OperatorValueType,
   SimpleValue, BasicValue, SimpleValueArray, BetweenValue, ComparisonValue, Range, // BasicValue: SimpleValue without null
-  AllowedFields, FieldNameMapping, IDeserializationOptions, ISerializationOptions, ISqlAdapterOptions, SqlDialect,
+  AllowedFields, FieldNameMapping, FieldType, FieldTypes, IDeserializationLimits, IDeserializationOptions, ISerializationOptions, ISqlAdapterOptions, SqlDialect,
   IConditionSerializer, IConditionDeserializer, IConditionAdapter, IAdapterPlugin,
   KendoFilter, IKendoItem, IKendoGroup, KendoOperator, KnexConditionApplier, KyselyConditionApplier,
 } from '@cleverjs/condition-builder'
@@ -29,12 +29,13 @@ import type {
 2. **A value from a request goes through `.where('id').eq(value)`,** not through `create({ id: value })`. The object form reads an object as operators: `{ "$ne": 0 }` as the id means "every other row". `eq()` refuses an object with a plain `Error`, so a 500. For a 400, check the value first, or use `addCondition({ field: 'id', op: '$eq', value })`, which refuses it with `ConditionInputError`. Neither refuses a boolean, and `addCondition()` reads `null` as `IS NULL`: the rows without an id. So check that the value is what you expect, such as an integer.
 3. **Add the server's conditions after `deserialize()` or `from()`, with `.where()`.** They always narrow, also when the client's filter is an `or`. Do not put them into the client's filter.
 4. **The SQL adapters need `{ dialect }`,** the same database as the connection. Kysely and MikroORM cannot notice a wrong name.
-5. **Catch `ConditionInputError` for a 400, and rethrow everything else.** What reads data throws it: `deserialize()`, `resolveField()`, `from()`, `addCondition()`, `validateCondition()`, `serialize()`. What is written in code throws a plain `Error`: `create()`, `where()` and the methods of `where(field)`, the groups, a missing `fields` or `dialect`. So `.where('tenantId').eq(tenantId)` with `undefined` or `null` is a 500: a bug, not bad input. Put only the reading of the request into the `try`: `serialize()` throws `ConditionInputError` too, for a faulty condition that the service wrote.
+5. **Catch `ConditionInputError` for a 400, and rethrow everything else.** What reads data throws it: `deserialize()`, `resolveField()`, `resolveValue()`, `from()`, `addCondition()`, `validateCondition()`, `serialize()`. What is written in code throws a plain `Error`: `create()`, `where()` and the methods of `where(field)`, the groups, a missing `fields` or `dialect`. So `.where('tenantId').eq(tenantId)` with `undefined` or `null` is a 500: a bug, not bad input. Put only the reading of the request into the `try`: `serialize()` throws `ConditionInputError` too, for a faulty condition that the service wrote.
 6. **`null` is no value in code.** `.eq(null)`, `.ne(null)`, `{ field: null }`, `{ field: { $eq: null } }` and `where(field, '$eq', null)` throw a plain `Error`, and the types refuse a value that can be `null`. Write `.isNull()` / `.isNotNull()`, or `{ field: { $isnull: true } }` / `{ field: { $notnull: true } }`. A value that is `null` on purpose: `{ field: x ?? { $isnull: true } }`, only where the type of `x` has no `undefined`, because `??` takes that too. A missing operator in `where(field, op, value)`, `undefined` in `{ $isnull: flag }` / `{ $notnull: flag }` and an operator key beside `op` throw as well. Data keeps it: `{ field, op: '$eq', value: null }` through `from()`, `addCondition()`, `serialize()` and a Kendo `eq` with `null` mean `IS NULL`.
 7. **Check the field of a sort with `resolveField(sort.field, fields)`,** with the list of the filter, plus the fields that may only be sorted. It returns the name for the query. Check the direction yourself, against `asc` and `desc`.
 8. **Do not mock `KendoFilterAdapter` in tests.** It is pure code. A mock hides a forgotten `fields` and a refused filter.
 9. **An empty condition (`{ $and: [] }`) limits nothing:** a query with it reads, updates or deletes every row. `pruneEmptyGroups(condition) === null` detects it. `from()` throws for a missing condition (`undefined`, `null`, `''`, `0`, `false`); where "no condition" is a real case, write `stored ? ConditionBuilder.from(stored) : ConditionBuilder.create()`.
-10. **`create({ a: 1 }).where('b')` does not compile without a type parameter** (TypeScript infers the schema from the first object). Write `create<T>({ a: 1 })` or start with `create()`.
+10. **A number or a boolean of a client's filter is text in the built condition,** unless `types` names its field: `deserialize(filter, { fields, types: { id: 'number' } })`, keyed by the name in the condition. So a test without a type expects `value: '15'`. Never write `'number'` or `'boolean'` for a column that holds text: that takes the protection away from the field.
+11. **`create({ a: 1 }).where('b')` does not compile without a type parameter** (TypeScript infers the schema from the first object). Write `create<T>({ a: 1 })` or start with `create()`.
 
 ## 1. Building conditions
 
@@ -84,7 +85,7 @@ Meaning, the same through every adapter: an empty group limits nothing (it does 
 
 One check runs in `from()`, `addCondition()`, `validateCondition()`, `validateConditionItem()` and `serialize()` of the three SQL adapters. It throws `ConditionInputError` with the place and the field (`condition.$and[0] (field 'age'): ...`). The builder's own calls refuse the same things with a plain `Error`, and two more: `null` with `$eq` / `$ne`, and an empty list. Refused by the check:
 
-- a value the operator does not take: `undefined`, a `bigint`, an object, a `Buffer`, an entity; `null`, a boolean or a `Date` in a list; a boolean with `$gt`; a number with `$like`; a list with a hole, also the list of a group; a value beside `$isnull`
+- a value the operator does not take: `undefined`, `NaN`, an infinity, an invalid `Date`, a `bigint`, an object, a `Buffer`, an entity; `null`, a boolean or a `Date` in a list; a boolean with `$gt`; a number with `$like`; a list with a hole, also the list of a group; a value beside `$isnull`
 - an unknown operator; a group with both keys; an item that also holds `$and` or `$or`; `{ $and: undefined }` or `{ $and: null }`
 - a field name that is empty, starts with `$`, contains `*` or `?`, or is `__proto__` (a column with such a name: another field name plus `fieldMapping` in `serialize()`, whose targets are not checked)
 - more than 50 levels (49 under an `$or` root in `from()` and in `deserialize()`)
@@ -94,15 +95,15 @@ Replacements: `bigint` → `String(value)`; `null` in `$in` → `$or` of the `$i
 - `from()` also accepts other spellings of an operator (`EQ`, `$EQ`); the adapters and `validateCondition()` do not. Read stored conditions through `from()`.
 - No condition at all (`undefined`, `null`) throws in `from()`, `validateCondition()` and `serialize()`: `ConditionInputError`. `create(undefined)` throws a plain `Error`. Only `create()` without arguments starts an empty builder.
 - The check looks at the shape, not at the field names. For a condition from a client in this format, check each name with `resolveField(item.field, fields)`.
-- JSON: a `Date` becomes text; `NaN`, `Infinity` and an invalid `Date` become `null`, which then means `IS NULL`.
+- JSON: a `Date` becomes text. A condition that 2.x stored can hold `null` where the code had `NaN`; with `$eq` that means `IS NULL`.
 
 ## 3. Filters from a client (Kendo)
 
 ```ts
-const kendo = new KendoFilterAdapter() // no settings, no state
+const kendo = new KendoFilterAdapter({ maxDepth: 5, maxValues: 500 }) // the limits for every call; no other state
 
-function toCondition(filter: KendoFilter | undefined, fields: AllowedFields, tenantId: number): Condition {
-  const builder = filter ? kendo.deserialize(filter, { fields, maxDepth: 5, maxValues: 500 }) : ConditionBuilder.create()
+function toCondition(filter: KendoFilter | undefined, fields: AllowedFields, tenantId: number, types?: FieldTypes): Condition {
+  const builder = filter ? kendo.deserialize(filter, { fields, types }) : ConditionBuilder.create()
   return builder.where('tenantId').eq(tenantId).build()
 }
 ```
@@ -110,16 +111,19 @@ function toCondition(filter: KendoFilter | undefined, fields: AllowedFields, ten
 `deserialize(filter, options)` returns a `ConditionBuilder`. Options:
 
 - **`fields`** (required): `['name', 'status']`, `['name', { EntryId: 'id' }]` (the client sends `EntryId`, the condition gets `id`), a map `{ EntryId: 'id' }`, a `ReadonlySet<string>`, `'*'` (any name), `['*', { EntryId: 'id' }]`. The names are the client's, compared exactly. With `{ EntryId: 'id' }` the client may not send `id` unless it is listed too. An empty list allows no field.
+- **`types`** (optional): `{ id: 'number', price: 'number', paid: 'boolean', createdAt: 'date' }`. The key is the name in the condition (`id`, not `EntryId`). Without an entry, a number or boolean of the client becomes text: `15` → `'15'` (never with an exponent), `true` → `'1'`, `false` → `'0'` (for `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, each value of `in`). `'text'` does the same, but writes the words: `true` → `'true'`. `'number'` takes a finite number or a plain decimal text and gives a number; `'boolean'` takes `true`, `false`, `'true'`, `'false'`; `'date'` takes `YYYY-MM-DD` with an optional time and zone, and leaves the text as it is. A field with one of these three types refuses the text operators and `isempty` and its kin. `null` with `eq` / `neq` works for every type.
 - **`maxDepth`** (1 to 50, default 50): groups inside groups. A filter without a group has no level. At 50, a filter with an outer `or` may have 49.
-- **`maxValues`** (no default): values the filter compares with. Every test counts at least one, also `isnull` and an empty list; an `in` list counts its length. Through Knex and Kysely a text filter sends two parameters. SQL Server leaves 2098 parameters for a query.
+- **`maxValues`** (default 2000): values the filter compares with. Every test counts at least one, also `isnull` and an empty list; an `in` list counts its length. Through Knex and Kysely a text filter sends two parameters, and SQL Server leaves 2098 parameters for a query. SQLite refuses a group of about 1000 tests. Both limits can also stand in the constructor, for every call; an option of `deserialize()` wins.
 
-Throws `ConditionInputError` for: a field not in the list (the message names the client's field, never the target); a field name that no condition may hold (see section 2); an unknown operator; a value the operator does not take; a filter that is not an object or has a wrong group; a filter over a limit. Throws plain `Error` for: missing or wrong `fields` (also for an empty filter); `fieldMapping` in the options; a wrong limit; a list entry with a name that no condition may hold; one client name with two targets.
+Throws `ConditionInputError` for: a field not in the list (the message names the client's field, never the target); a field name that no condition may hold (see section 2); an unknown operator; a value the operator does not take, or one that does not fit the type of its field; a text operator for a typed field; a filter that is not an object or has a wrong group; a filter over a limit. Throws plain `Error` for: missing or wrong `fields` (also for an empty filter); a key of `types` that `fields` cannot give, or a word that is no type; `fieldMapping` in the options; a wrong limit; a list entry with a name that no condition may hold; one client name with two targets. A message cuts a text of the client after 1000 characters.
 
 `resolveField(name, fields): string` makes the same check for one name and returns the target. Use it for a sort: `resolveField(sort.field, [...FIELDS, 'lastLogin'])`.
 
-The list limits names only. Values are passed on as they came (text stays text): `EntryId eq 'abc'` passes, and then PostgreSQL and SQL Server answer with an error (a 500), and MySQL reads the text as 0. Where a field takes only numbers or dates, check the values before `deserialize()`. Rows are limited by the server's own `where()`.
+**On SQL Server, give the type `'number'` to each numeric column that a user can filter by.** Without it, a number that does not fit the column is an error of the database (a 500) with every operator, where 2.x returned the rows: `qty gt 1.5` for an `int`, `rate lt 1000` for a `decimal(5,2)`. On PostgreSQL the same holds for a column of whole numbers through MikroORM; through Knex and Kysely it stays an error with a type too.
 
-An error of the database comes from the query library, not from this one. Log its full text, and answer the client without it: it can hold a value of another row (SQL Server, a number for a column of text).
+**Name a type also where one of these holds:** the column holds money or another fraction on SQL Server (without a type, `price = 1.499` finds `1.50` in a column with two decimal places); code or a test reads a number out of the built condition; a wrong value should be a 400 (without a type, `EntryId eq 'abc'` is an error of the database on PostgreSQL and SQL Server, and MySQL reads the text as 0); the result of an expression on SQLite; a text column that holds the words `true` and `false`, on every database (type `'text'`, or `flag eq true` misses these rows without an error). Leave a field without a type when its numbers have more than about 15 digits, for a `real` column, for a `money` column on PostgreSQL through MikroORM, and for a flag column on SQLite through Kysely. `'date'` lets forms through that SQL Server refuses (no seconds; an offset or more than three digits of a second for `datetime`), and a column without a time zone ignores an offset: let the client send UTC with a `Z`. The types cover `deserialize()` only: a condition from a client through `from()`, and a value that your code gives to the builder, keep the type that they have. A deserializer of your own reads each value with `resolveValue(name, value, options)`. Rows are limited by the server's own `where()`.
+
+An error of the database comes from the query library, not from this one. Log its full text, and answer the client without it: it can hold values of rows that the caller may not see.
 
 | Kendo operator | Becomes |
 |---|---|
@@ -130,7 +134,7 @@ An error of the database comes from the query library, not from this one. Log it
 | `isnull`, `isnotnull`, `isempty`, `isnotempty` | `$isnull`, `$notnull`, `$eq ''`, `$ne ''` |
 | `isnullorempty`, `isnotnullorempty` | `$isnull` or `$eq ''`; `$notnull` and `$ne ''` |
 
-Operator names ignore letter case. A text operator takes text, a number or a boolean. A missing value, an object, a list (except for `in`) and `null` (except for `eq`, `neq`) throw. A filter with `logic` and `filters` is a group; with `field` or `operator` and both of them it throws; a member that is `null` counts as absent.
+Operator names ignore letter case. A text operator takes text, a number or a boolean. A missing value, an object, a list (except for `in`) and `null` (except for `eq`, `neq`) throw. A filter with `logic` and `filters` is a group; with `field` or `operator` and also `logic` or `filters` it throws; a member that is `null` counts as absent.
 
 ## 4. Adapters
 
@@ -150,11 +154,11 @@ const users = await em.find(User, toMikroOrm.serialize<User>(condition)) // a Fi
 - The applier of Knex and Kysely works on select, update and delete, and is joined with AND to what the query has. A field can be `table.column`.
 - **Knex: an `orWhere()` of the query itself is not bracketed.** `.where(a).orWhere(b).modify(applier)` reads `a or b and <condition>`, so the condition (the tenant) does not limit `a`. Write `.where((q) => q.where(a).orWhere(b)).modify(applier)`, and add no `orWhere()` after the applier.
 - **`$ilike` / `$notilike`:** `ILIKE` for `'postgres'`, `LIKE` for the others (the collation of the column decides about letter case). Kendo text filters use them.
-- **Escaped patterns:** Knex and Kysely write `LIKE ? ESCAPE ?`, the same on every database. MikroORM writes no `ESCAPE`: fine on PostgreSQL and MySQL; for `'mssql'` the adapter rewrites `a\_b` to `a[_]b`; for `'sqlite'` it throws a plain `Error` for every pattern with a backslash, so use Knex or Kysely there.
+- **Escaped patterns:** Knex and Kysely write `LIKE ? ESCAPE ?`, the same on every database. A single backslash at the end of a pattern means a backslash, through every adapter. MikroORM writes no `ESCAPE`: fine on PostgreSQL and MySQL; for `'mssql'` the adapter rewrites `a\_b` to `a[_]b`; for `'sqlite'` it throws a plain `Error` for every pattern with a backslash, so use Knex or Kysely there.
 - **MikroORM on SQL Server:** text of a property with a custom `Type`, or for a `varchar` column with its own collation, goes out as `varchar` and loses characters outside the code page. Do not use a text filter on it for an update or delete. For a relation the value is the id.
-- **Knex or Kysely inside MikroORM** (column names, use `fieldMapping`): v6 `em.createQueryBuilder(Entity).select('id').getKnexQuery().modify(applier)`, awaited itself, never through `em.getConnection().execute()`; v7 `em.getKysely()`, after `await orm.connect()` on MySQL.
+- **Knex or Kysely inside MikroORM** (column names, use `fieldMapping`): v6 `em.createQueryBuilder(Entity).select('id').getKnexQuery().modify(applier)`, awaited itself, never through `em.getConnection().execute()`. Cast the query with `as unknown as Knex.QueryBuilder` when the service has another Knex than MikroORM 6 brings: the types of two Knex versions do not fit; v7 `em.getKysely()`, after `await orm.connect()` on MySQL.
 - **Kysely on SQLite** cannot send a boolean or a `Date`.
-- **Do not use the MySQL mode `NO_BACKSLASH_ESCAPES`** with a driver that writes values into the SQL text (`query()` of `mysql2`): any value can write SQL there, with or without this library, and every pattern fails with error 1210.
+- **The MySQL mode `NO_BACKSLASH_ESCAPES`** works through Knex and Kysely with the `mysql2` that the library demands (the driver knows the mode from 3.25.0). MikroORM 6 and 7 do not support the mode: never give MikroORM a connection with it. The package `mysql` does not know it either.
 - `serialize()` throws `ConditionInputError` for a faulty condition, and for `undefined` or `null`. Do not change a condition object after you applied it to a Knex query.
 
 ## 5. Registry
@@ -169,4 +173,4 @@ interface IConditionDeserializer<TInput> { deserialize(input: TInput, options: I
 ```
 
 - Serializer: first `validateCondition(condition)`, then `pruneEmptyGroups(condition)` (`null` = no limit). Tell groups from items with `isConditionGroup()`. Translate names with `mapFieldName(field, options)`. Keep the meaning of section 2. Throw for an operator you cannot write.
-- Deserializer: take every field name from `resolveField(name, options.fields)`. Build plain items and pass them to `ConditionBuilder.from()`, which checks operators and values. Throw `ConditionInputError` for wrong input. Return the builder.
+- Deserializer: take every field name from `resolveField(name, options.fields)`, and every value from `resolveValue(name, value, options)`, which reads `options.types` and turns a number or boolean without a type into text. Build plain items and pass them to `ConditionBuilder.from()`, which checks operators and values. Throw `ConditionInputError` for wrong input. Return the builder.

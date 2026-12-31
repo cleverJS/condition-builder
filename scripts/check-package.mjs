@@ -17,10 +17,11 @@ const ADAPTERS = {
   KyselyConditionAdapter: 'kysely',
   MikroOrmConditionAdapter: '@mikro-orm/core',
 }
-const PEERS = Object.values(ADAPTERS)
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
-const { name: NAME, version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+const { name: NAME, version, peerDependencies, peerDependenciesMeta } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+/** Also a driver that no adapter loads, such as mysql2. */
+const PEERS = Object.keys(peerDependencies)
 
 /** The names that a TypeScript project sees as values, found through `exports.types` of the installed package. */
 function declaredValues(folder) {
@@ -128,6 +129,10 @@ try {
   const registry = readFileSync(join(temp, 'package/dist/types/adapters/ConditionAdapterRegistry.d.ts'), 'utf8')
   failed = !/@deprecated[^/]*\*\/\s*static getInstance\(/.test(registry)
   console.log(`${failed ? 'FAILED' : 'ok'}: the types say that getInstance() is deprecated`)
+  // Without the mark a package manager installs the peer in every service, or stops because it is missing
+  const demanded = PEERS.filter((peer) => peerDependenciesMeta[peer]?.optional !== true)
+  failed ||= demanded.length > 0
+  console.log(demanded.length > 0 ? `FAILED: not marked as optional: ${demanded.join(', ')}` : `ok: every peer is optional: ${PEERS.join(', ')}`)
   for (const missing of ['nothing', ...PEERS]) {
     const folder = join(temp, 'without', missing)
     const installed = PEERS.filter((peer) => peer !== missing)

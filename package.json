@@ -67,9 +67,10 @@
   "type": "commonjs",
   "sideEffects": false,
   "peerDependencies": {
-    "@mikro-orm/core": ">=6.0.0",
-    "knex": ">=3.0.0",
-    "kysely": ">=0.27.0"
+    "@mikro-orm/core": "^6.6.22 || >=7.2.17",
+    "knex": ">=3.0.1",
+    "kysely": "^0.28.18 || >=0.29.7",
+    "mysql2": ">=3.26.7"
   },
   "peerDependenciesMeta": {
     "knex": {
@@ -78,16 +79,19 @@
     "kysely": {
       "optional": true
     },
+    "mysql2": {
+      "optional": true
+    },
     "@mikro-orm/core": {
       "optional": true
     }
   },
   "devDependencies": {
     "@eslint/js": "^9.39.2",
-    "@mikro-orm/core": "^6.6.14",
-    "@mikro-orm/mssql": "^6.6.14",
-    "@mikro-orm/mysql": "^6.6.14",
-    "@mikro-orm/postgresql": "^6.6.14",
+    "@mikro-orm/core": "^6.6.22",
+    "@mikro-orm/mssql": "^6.6.22",
+    "@mikro-orm/mysql": "^6.6.22",
+    "@mikro-orm/postgresql": "^6.6.22",
     "@swc/cli": "^0.8.1",
     "@swc/core": "^1.15.33",
     "@trivago/prettier-plugin-sort-imports": "^6.0.2",
@@ -102,13 +106,13 @@
     "eslint-plugin-security": "^3.0.1",
     "eslint-plugin-sonarjs": "^3.0.5",
     "globals": "^17.0.0",
-    "knex": "^3.2.10",
+    "knex": "^3.3.0",
     "kysely": "^0.29.10",
-    "mysql2": "^3.25.0",
+    "mysql2": "^3.27.0",
     "pg": "^8.23.1",
     "prettier": "^3.8.1",
     "tarn": "^3.0.2",
-    "tedious": "^19.2.2",
+    "tedious": "^20.6.0",
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.54.0",
     "unplugin-swc": "^1.5.9",

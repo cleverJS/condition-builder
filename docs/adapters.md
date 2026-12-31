@@ -41,7 +41,7 @@ The name is required, because an adapter cannot find it out by itself. The Mikro
 
 An adapter keeps nothing but this name. Create it once, when the service starts, and use it for every query.
 
-The Knex and Kysely adapters are tested on PostgreSQL, MySQL, SQL Server and SQLite. The MikroORM adapter is tested with MikroORM 6 and 7 on PostgreSQL, MySQL and SQL Server. Oracle is not supported.
+The Knex and Kysely adapters are tested on PostgreSQL, MySQL, SQL Server and SQLite. The MikroORM adapter is tested with MikroORM 6 and 7 on PostgreSQL, MySQL and SQL Server. Oracle is not supported. The lowest versions of the three libraries that the package accepts are in the [README](../README.md#install).
 
 ## Knex
 
@@ -128,11 +128,15 @@ You can also apply a condition to a query that MikroORM gives you, for a search 
 With MikroORM 6, take the Knex query of a query builder, and await that query itself:
 
 ```typescript
-const query = em.createQueryBuilder(User).select('id').getKnexQuery()
+import type { Knex } from 'knex'
+
+const query = em.createQueryBuilder(User).select('id').getKnexQuery() as unknown as Knex.QueryBuilder
 const rows = await query.modify(new KnexConditionAdapter({ dialect: 'mssql' }).serialize(condition))
 ```
 
 Do not run it with `em.getConnection().execute(query)`. On SQL Server that call sends text as `varchar`, and characters outside the code page of the database are lost.
+
+The cast is there because MikroORM 6 brings a Knex of its own. When the service has another version of Knex, the types of the two do not fit each other, and TypeScript refuses the `modify()` without the cast. The queries fit.
 
 MikroORM 7 has no `getKnexQuery()`. Use its Kysely instance:
 
@@ -165,7 +169,7 @@ A condition selects the same rows through every adapter on every database, with 
 
 - **Letter case in text** follows the database, also for `$eq`: see the table in [Text search](#text-search).
 - **An escaped pattern through MikroORM** is not read alike everywhere: see [Text search through MikroORM](#text-search-through-mikroorm).
-- **A value whose type does not fit the column,** such as text for a column of numbers, is left to the database. PostgreSQL and SQL Server answer with an error. MySQL reads text that is no number as 0. The empty text is read as 0 by MySQL and by SQL Server, so `$eq ''` selects the rows with 0 there. A pattern for a column of numbers is an error on PostgreSQL only.
+- **A value whose type does not fit the column,** such as text for a column of numbers, is left to the database. PostgreSQL and SQL Server answer with an error. MySQL reads text that is no number as 0. The empty text is read as 0 by SQL Server and by MySQL, so `$eq ''` selects the rows with 0 there. A pattern for a column of numbers is an error on PostgreSQL only. A number for a column of text is the case to avoid: SQL Server then converts the column, row by row. The builder takes a value with the type that your code gives it, so give it the type of the column. For a filter of a client, the Kendo adapter decides the type: [Give a value its type](client-filters.md#give-a-value-its-type).
 - **A boolean or a `Date` through Kysely on SQLite** fails in the driver: see [Kysely](#kysely).
 
 ## Text search
@@ -194,9 +198,11 @@ const condition = ConditionBuilder.create().where('title').like(`%${escapeLikeVa
 
 `escapeLikeValue()` puts a backslash before `%`, `_`, `[` and `\`. The Kendo adapter does this for every text filter.
 
+A pattern that you write yourself can end with a single backslash, which escapes nothing. Every adapter reads it as a backslash at the end, on every database: `%Computer\` finds the text that ends with `Computer\`. This does not replace the escaping: around text that a person typed, still use `escapeLikeValue()`.
+
 **The Knex and Kysely adapters** tell the database that the backslash is the escape character: they write `LIKE ? ESCAPE ?`. So an escaped pattern means the same on all four databases.
 
-One limit is known: the MySQL mode `NO_BACKSLASH_ESCAPES`. Do not use it with a driver that writes the values into the text of the query. [Library workarounds](library-workarounds.md#the-mysql-mode-no_backslash_escapes-breaks-the-quoting-of-the-drivers) says why.
+One thing depends on the driver. In the MySQL mode `NO_BACKSLASH_ESCAPES` the driver must know the mode, as `mysql2` does from 3.25.0. [Library workarounds](library-workarounds.md#the-mysql-mode-no_backslash_escapes-needs-a-driver-that-knows-it) has the details.
 
 ### Text search through MikroORM
 
@@ -205,7 +211,7 @@ MikroORM writes no `ESCAPE` part. What an escaped pattern does then depends on t
 | `dialect` | What the adapter does | What to know |
 |---|---|---|
 | `'postgres'` | passes the pattern on | PostgreSQL reads the backslash as the escape character by default |
-| `'mysql'` | passes the pattern on | MySQL does so too. Not in the SQL mode `NO_BACKSLASH_ESCAPES`, which [no adapter supports](library-workarounds.md#the-mysql-mode-no_backslash_escapes-breaks-the-quoting-of-the-drivers) |
+| `'mysql'` | passes the pattern on | MySQL does so too. MikroORM does not support the SQL mode `NO_BACKSLASH_ESCAPES`: [do not give it a connection with that mode](library-workarounds.md#the-mysql-mode-no_backslash_escapes-needs-a-driver-that-knows-it) |
 | `'mssql'` | writes the escapes in the form of SQL Server: `a\_b` becomes `a[_]b` | see below |
 | `'sqlite'` | throws a plain `Error` for a pattern with a backslash | SQLite would read the backslash as an ordinary character. Use the Knex or Kysely adapter |
 

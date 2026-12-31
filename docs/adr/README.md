@@ -11,6 +11,7 @@ Each file here (an ADR, architecture decision record) explains one decision abou
 | [0003](0003-every-serializer-checks-the-condition.md) | Every serializer checks a condition with the rules of `ConditionBuilder.from()`, and these rules stay strict |
 | [0004](0004-deserialize-demands-the-list-of-fields.md) | `deserialize()` demands the list of fields that a client may use, and `'*'` is the word for "any field" |
 | [0005](0005-null-in-code-is-an-error.md) | `null` in a call of the builder is an error, and a condition that is data keeps `null` as `IS NULL` |
+| [0006](0006-the-server-chooses-the-type-of-a-clients-value.md) | The server chooses the type of a client's value: text without a word from the service, and the type that `types` names |
 
 ## Conventions
 

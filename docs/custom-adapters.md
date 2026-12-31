@@ -105,7 +105,7 @@ The row with `null` is not selected. That is one of the rules of the next sectio
 - **`$in` with an empty list selects no row, `$notin` with an empty list every row,** also the rows without a value. Many targets refuse an empty list or give it another meaning, so write this case out, as the example does.
 - **`$nin` is the same as `$notin`.**
 - **`$between` includes both ends.**
-- **A pattern has `%`, `_` and the backslash as escape character.** If your target has other wildcards or another escape, translate the pattern. Do not pass it on as it is.
+- **A pattern has `%`, `_` and the backslash as escape character.** A single backslash at its end means a backslash. If your target has other wildcards or another escape, translate the pattern. Do not pass it on as it is.
 
 **Throw for what you cannot write.** An operator that is left out silently makes the filter wider: the caller gets rows that it excluded. The example throws for every operator it does not know.
 
@@ -129,6 +129,7 @@ import {
   type IConditionDeserializer,
   type IDeserializationOptions,
   resolveField,
+  resolveValue,
 } from '@cleverjs/condition-builder'
 
 type Triples = Array<[field: string, operator: string, value: unknown]>
@@ -141,7 +142,7 @@ class TriplesAdapter implements IConditionDeserializer<Triples> {
     const items = input.map(([field, operator, value]) => ({
       field: resolveField(field, options.fields),
       op: operator,
-      value,
+      value: resolveValue(field, value, options),
     }))
 
     return ConditionBuilder.from({ $and: items } as Condition)
@@ -164,6 +165,11 @@ const condition = builder.where('tenantId').eq(7).build()
 The input of a deserializer comes from a client. [Filters from a client](client-filters.md) says what can go wrong with it. A deserializer of your own has to close the same doors as the Kendo adapter.
 
 - **Take every field name from `resolveField(name, options.fields)`.** It returns the name for the condition, and it throws a `ConditionInputError` for a name that the list does not allow. `fields` is a list of names, a `Set`, a map that also renames, or `'*'`: [Say which fields a client may use](client-filters.md#say-which-fields-a-client-may-use) has every form, and `resolveField()` reads them all. This is the whole check of the names: a name that you copy into the condition yourself gets around it. The interface makes `fields` required, so every caller must say which fields are allowed.
+- **Read every value with `resolveValue(name, value, options)`.** A client chooses the JSON type of its values, and a number for a column of text makes some databases convert the column: [Give a value its type](client-filters.md#give-a-value-its-type). The function gives a value the type that `options.types` names for its field. Where no type is named, it turns a number or a boolean into text. A value that you copy into the condition yourself keeps the type that the client chose, and your deserializer then ignores `types`, and nothing reports it. What to know about the function:
+  - **The name is the one that the client sent,** the same that goes to `resolveField()`. The function finds the field of the condition, and its type, itself.
+  - **It reads a list value by value,** and it throws a `ConditionInputError` for what is no single value: an object, a list inside a list, `NaN`. `null` and `undefined` come back as they are, so an operator without a value needs no case of its own.
+  - **It does not know the operator.** The Kendo adapter refuses a text operator such as "contains" for a field with the type `'number'`, `'boolean'` or `'date'`, and a boolean for "greater than". If your format has such operators, these two rules are yours to keep.
+  - **A value from a query string is always text.** `?paid=true` gives the text `'true'`, which stays as it is without a type. Give such a field the type `'boolean'`.
 - **Let `ConditionBuilder.from()` check the result.** It refuses an operator that does not exist and a value that the operator does not take, and it writes `eq` as `$eq`. Build the items as plain objects, as the example does, and you need no checks of your own for operators and values.
 - **Throw `ConditionInputError` for input that is wrong, and nothing else.** Services answer this class with a 400. A mistake of the caller, such as a wrong option, is a plain `Error`.
 - **Escape text that becomes a pattern.** If your format has an operator such as "contains", build the pattern with `escapeLikeValue()`: `` `%${escapeLikeValue(text)}%` ``. Otherwise the user's `%` is a wildcard.
@@ -173,7 +179,7 @@ The input of a deserializer comes from a client. [Filters from a client](client-
 Two limits of the example are worth knowing:
 
 - **`from()` names the field of the condition in its errors,** which is the name after the renaming. If the names behind your list must stay hidden, check the values before you rename. The Kendo adapter runs `validateCondition()` on a copy with the client's names first.
-- **A mistake in `fields` shows only when a name is resolved.** An empty filter passes with a wrong list.
+- **A mistake in `fields` or in `types` shows only when a name or a value is resolved.** An empty filter passes with a wrong list.
 
 ## Put it into the registry
 

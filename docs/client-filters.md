@@ -1,19 +1,21 @@
 # Filters from a client
 
-A grid in the browser lets the user filter the rows, and sends the filter to the server. The server has to turn it into a query. A filter is input from outside, and four things go wrong when it is passed on as it is:
+A grid in the browser lets the user filter the rows, and sends the filter to the server. The server has to turn it into a query. A filter is input from outside, and five things go wrong when it is passed on as it is:
 
 - **The client names the column.** A filter "`passwordHash` starts with `a`" answers with rows or without them, also when the response never shows that column. Letter by letter, a caller reads a hidden value this way.
 - **The client chooses `or`.** If the server puts its own condition, such as "only the rows of this customer", beside the client's tests, a filter with `or` gets around it.
 - **The text of the user is read as a pattern.** A search for `100%` finds every text with `100` in it.
 - **The filter is as large as the client likes.** A thousand levels or a hundred thousand values reach the database.
+- **The client chooses the type of a value.** It can send a number where the column holds text. Some databases then convert the column and not the value, and their answer can depend on rows that the caller may not see.
 
-`KendoFilterAdapter` reads such a filter and turns it into a [condition](condition-format.md). It demands the list of fields that the client may use, it keeps the server's own conditions outside the client's `or`, and it escapes the text. It takes limits for the size. This page shows how to use it safely.
+`KendoFilterAdapter` reads such a filter and turns it into a [condition](condition-format.md). It demands the list of fields that the client may use, it keeps the server's own conditions outside the client's `or`, and it escapes the text. It limits the size, and it gives every value a type that the server chose. This page shows how to use it safely.
 
 The adapter reads the filter format of [Kendo UI](https://www.telerik.com/kendo-ui), a set of UI components whose grid sends its filter as an object: `{ field, operator, value }` for one test, and `{ logic: 'and' | 'or', filters: [...] }` for a group of them. For another format, write a [deserializer of your own](custom-adapters.md#a-deserializer).
 
 - [The call](#the-call)
 - [Say which fields a client may use](#say-which-fields-a-client-may-use)
 - [Check the field of a sort with the same list](#check-the-field-of-a-sort-with-the-same-list)
+- [Give a value its type](#give-a-value-its-type)
 - [Add the server's own condition](#add-the-servers-own-condition)
 - [Answer a bad filter with a 400](#answer-a-bad-filter-with-a-400)
 - [Limit the size of a filter](#limit-the-size-of-a-filter)
@@ -26,12 +28,12 @@ The adapter reads the filter format of [Kendo UI](https://www.telerik.com/kendo-
 Most services have many lists and one way to filter them. So write one function, and let each route pass its own fields:
 
 ```typescript
-import { type AllowedFields, type Condition, ConditionBuilder, KendoFilterAdapter, type KendoFilter } from '@cleverjs/condition-builder'
+import { type AllowedFields, type Condition, ConditionBuilder, type FieldTypes, KendoFilterAdapter, type KendoFilter } from '@cleverjs/condition-builder'
 
-const kendo = new KendoFilterAdapter()
+const kendo = new KendoFilterAdapter({ maxDepth: 5, maxValues: 500 })
 
-function toCondition(filter: KendoFilter | undefined, fields: AllowedFields, tenantId: number): Condition {
-  const builder = filter ? kendo.deserialize(filter, { fields, maxDepth: 5, maxValues: 500 }) : ConditionBuilder.create()
+function toCondition(filter: KendoFilter | undefined, fields: AllowedFields, tenantId: number, types?: FieldTypes): Condition {
+  const builder = filter ? kendo.deserialize(filter, { fields, types }) : ConditionBuilder.create()
 
   return builder.where('tenantId').eq(tenantId).build()
 }
@@ -45,9 +47,11 @@ const USER_FIELDS = ['name', 'status', { EntryId: 'id' }]
 const condition = toCondition(body.filter, USER_FIELDS, session.tenantId)
 ```
 
+The last parameter, `types`, is optional. [Give a value its type](#give-a-value-its-type) says which fields need one.
+
 `deserialize()` returns a [builder](building-conditions.md), not a condition. So the function can add the condition of the server before `build()`. Here that is `tenantId`, which stands for whatever limits the rows of this caller. `eq()` throws when that value is `undefined` or `null`, so a tenant that is missing stops the request and does not select the rows without a tenant. The result goes to an [adapter](adapters.md), which writes the query.
 
-The adapter has no settings and keeps nothing between calls. One instance serves the whole service.
+The adapter keeps nothing between calls but the two [limits](#limit-the-size-of-a-filter) of its constructor. One instance serves the whole service.
 
 The sections below explain each part of this function.
 
@@ -70,7 +74,7 @@ The sections below explain each part of this function.
 - **An empty list allows no field.** A filter without tests, such as `{ logic: 'and', filters: [] }`, still passes.
 - **The list belongs to one call.** A route for administrators passes a longer list than a route for everybody.
 
-A mistake in the list is a mistake in your code. It throws a plain `Error` on every call, also for an empty filter, so that the first request shows it:
+A mistake in the list is a mistake in your code. It throws a plain `Error` on every call of `deserialize()`, also for an empty filter. So the first request with a filter shows it. A request without a filter does not reach `deserialize()` in the function above, so try each route once with a filter. These are the mistakes:
 
 - `fields` is missing or has another type.
 - `fieldMapping` is passed. It is an option of `serialize()` only. For `deserialize()`, a map of names belongs into `fields`, and the message says so.
@@ -83,14 +87,14 @@ A mistake in the list is a mistake in your code. It throws a plain `Error` on ev
 Three more things to know about `'*'`:
 
 - It is read only from your list. A client that sends a field named `*` is refused.
-- Some names are refused also with `'*'`: a name that starts with `$`, contains `*` or `?`, or is `__proto__`. A query library or a driver would read them as something else, and on MySQL with an older driver a `?` in a name lets a client write SQL. [Library workarounds](library-workarounds.md#names-that-a-library-reads-in-its-own-way) has the details.
-- With Knex and Kysely a field can be `table.column`. With `'*'` a client can therefore name a column of every table that the query joins. A name that the query library or the database refuses, such as one with three dots through Kysely, fails there, which is a 500.
+- Some names are refused also with `'*'`: a name that starts with `$`, contains `*` or `?`, or is `__proto__`. A query library or a driver would read them as something else. [Library workarounds](library-workarounds.md#names-that-a-library-reads-in-its-own-way) has the details.
+- With `'*'` a client can also name a column of another table that the query joins, through Knex and Kysely, and through MikroORM too. With a list such a name is refused. A name that the query library or the database refuses, such as one with three dots through Kysely, fails there, which is a 500.
 
 Do not build the list from the request, for example from the columns that the client asks to see. A list that the client writes is no list.
 
 **What the list does not do.** It limits names, nothing else:
 
-- **Values are not limited.** The adapter passes a value on as the client sent it: text stays text, also for a column of numbers or dates. A filter `EntryId eq 'abc'` passes, and the database decides what happens. PostgreSQL and SQL Server refuse the query, which reaches the client as a 500. MySQL reads such a text as 0 and selects the rows with 0. `isempty` compares with the empty text, which MySQL and SQL Server read as 0. So where a field takes only numbers or dates, check the values of the filter before `deserialize()`, and answer 400 yourself.
+- **A value is not compared with the column,** unless you name the type of the field. Without a type, a filter `EntryId eq 'abc'` passes, and the database decides what happens. PostgreSQL and SQL Server refuse the query, which reaches the client as a 500. MySQL reads such a text as 0 and selects the rows with 0. `isempty` compares with the empty text, which SQL Server and MySQL read as 0. [Give a value its type](#give-a-value-its-type) turns these into a 400.
 - **Rows are not limited.** A client may filter by `status` and still must see only its own rows. That is the job of [the server's own condition](#add-the-servers-own-condition).
 - **The sort and the columns of the response are other parts of the request.** For the sort, see the next section.
 
@@ -112,6 +116,91 @@ A field that may be sorted but not filtered is added for this call only:
 ```typescript
 const column = resolveField(sort.field, [...USER_FIELDS, 'lastLogin'])
 ```
+
+## Give a value its type
+
+A client sends its values as JSON, so the client chooses their type: `15` or `"15"`, `true` or `"true"`. The adapter does not pass that choice on. The server decides the type of every value.
+
+**Without a type from you, a number or a boolean of the client becomes text.** This page calls a boolean a flag. `15` reaches the condition as `'15'`, `1.5` as `'1.5'`, `true` as `'1'` and `false` as `'0'`. A number is written with its digits and never with an exponent: `0.0000005` becomes `'0.0000005'`. This holds for a number with `eq`, `neq`, `gt`, `gte`, `lt`, `lte` and in the list of `in`, and for a flag with `eq` and `neq`. It is always on, and no option switches it off.
+
+The reason is how a database compares a column of text with a number. SQL Server does not convert the number. It converts the column, row by row, and it may do that before the other conditions of the query are applied. MySQL does the same in an `update` and a `delete`. The answer can then depend on rows that the caller may not see. PostgreSQL does not convert the column: there such a filter was an error through MikroORM, and through Knex and Kysely it was compared as text already. A text value does not have this effect on any of the four databases: they convert the value, once. So the risk is closed for every filter that goes through `deserialize()`, as long as you give no field a type that its column does not have.
+
+**The option `types` gives a field its real type:**
+
+```typescript
+import { type FieldTypes } from '@cleverjs/condition-builder'
+
+const PRODUCT_FIELDS = ['title', 'price', 'paid', 'createdAt', { EntryId: 'id' }]
+const PRODUCT_TYPES: FieldTypes = { id: 'number', price: 'number', paid: 'boolean', createdAt: 'date' }
+
+const condition = kendo.deserialize(filter, { fields: PRODUCT_FIELDS, types: PRODUCT_TYPES }).build()
+// EntryId eq 15     gives { field: 'id', op: '$eq', value: 15 }
+// EntryId eq '15'   gives the same: the text is read as a number
+// title eq 15       gives { field: 'title', op: '$eq', value: '15' }, because title has no type
+// price gt 'abc'    throws a ConditionInputError
+```
+
+- **The key is the name that the condition gets:** `id`, and not `EntryId`. A type describes the column, and several names of a client can lead to one field.
+- **A field without an entry gets text,** and so does a field with the type `'text'`. They differ in one value: a flag. Without a type `true` becomes `'1'`, which a flag column of all four databases reads. With `'text'` it becomes the word `'true'`, for a column of text that keeps the words.
+- **`types` belongs to one call, as `fields` does.** The function `toCondition()` at the top of this page passes it on beside `fields`.
+
+| Type | The client may send | The condition gets |
+|---|---|---|
+| none | text, a number, a flag | text. `true` gives `'1'`, `false` gives `'0'` |
+| `'text'` | the same | text. `true` gives `'true'`, `false` gives `'false'` |
+| `'number'` | a number, or a text that is a plain decimal number, such as `'15'` or `'-1.5'` | a number |
+| `'boolean'` | `true`, `false`, `'true'`, `'false'` | a boolean |
+| `'date'` | a text `YYYY-MM-DD`, alone or with a time and an optional zone, for a day that exists | the same text |
+
+- **Another value throws a `ConditionInputError`.** The client gets a 400 in place of an error of the database. The message names the field as the client sent it, the operator and what is wanted.
+- **`'number'` is for values that JavaScript holds exactly.** A text with a whole number beyond 2^53 is refused. A text with more than about 15 digits, such as `'1.123456789012345678'`, is rounded, and nothing reports it. Leave a field with such values without a type: as text they stay exact. This is about the digits of a value, not about what the column could hold. A price with two decimal places is no such value.
+- **`'date'` only checks.** It makes no `Date` object, because not every kind of date column reads a `Date` in the same way when the process runs outside UTC. The database reads the text. The check wants a `T` between the day and the time, and it takes `2026-03-01T10:30:00.000Z`, which is what `JSON.stringify()` makes of a `Date`. It lets three forms through that a database can refuse or misread. SQL Server refuses a time without seconds, and its `datetime` columns refuse an offset such as `+02:00` and more than three digits of a second. A column without a time zone, such as `timestamp` on PostgreSQL or `datetime2` on SQL Server, ignores an offset. So let the client send UTC with a `Z`.
+- **There is no type for other kinds of columns,** such as an id that is a GUID. Such a field is text. A value that does not fit the column stays an error of the database, so check its form before `deserialize()` where a 400 matters.
+- **A list of `in` takes text and numbers only.** A flag in it is refused, with a type and without one.
+- **A field with the type `'number'`, `'boolean'` or `'date'` refuses the text operators:** `contains`, `startswith`, `endswith`, their negations, `isempty`, `isnotempty`, `isnullorempty` and `isnotnullorempty`.
+- **`null` with `eq` and `neq`, `isnull` and `isnotnull` work for every type.** `in` reads each value of its list by the type of the field.
+
+**When you need a type.** A whole number that fits its column, and a flag for a flag column, work on all four databases without one. A date works on PostgreSQL, SQL Server and MySQL. SQLite has no type for dates: there the text is compared with what the column holds, so both must have the same form.
+
+**On SQL Server, name the type `'number'` for each numeric column that a user can filter by.** Without it, a number that does not fit the column is an error of the database there, with every operator, also where 2.x returned the right rows. That is the first row of the table:
+
+| Database | What happens without a type | With the type |
+|---|---|---|
+| SQL Server | A number that does not fit the column is a 500: a fraction or a number that is too large for a column of whole numbers (`qty gt 1.5`), a number with more digits before the point than a `decimal` column has (`rate lt 1000` for a `decimal(5,2)`), a negative number for a `tinyint` | `'number'`: the number is compared as it is. `qty gt 1.5` returns its rows, and `qty eq 1.5` finds none |
+| PostgreSQL | A fraction, or a number that is too large, for a column of whole numbers is a 500 | `'number'` cures it through MikroORM, as on SQL Server. Through Knex and Kysely the type changes nothing here: their driver sends every value as text, so the error stays, as it was in 2.x |
+| SQL Server | A column with a fixed number of decimal places rounds the text to that number. With two places, `price = 1.499` finds `1.50`, and `price > 1.499` misses it. A `money` column rounds to four places | `'number'`: the number is compared as it is |
+| every database | A text column holds the words `true` and `false`. The client's `true` is compared with `'1'`, so `flag eq true` misses these rows, and `flag neq true` returns them, without an error | `'text'`: the client's `true` is compared with the word |
+| MySQL, SQLite | A flag that the client sends as the text `'true'` finds the wrong rows on MySQL and none on SQLite | `'boolean'`: `'true'` is read as `true` |
+| SQLite | The result of an expression in the query, such as `count(*)`, has no type of its own. The text is compared as text, and a number filter finds the wrong rows without an error | `'number'`: the number is compared as a number |
+| every database | The condition holds `'15'` where code of yours expects `15`: a test that compares the condition, or an [adapter of your own](custom-adapters.md) that compares values in memory | The condition holds the number |
+
+Two notes on the table. A type also turns a wrong value into a 400: without one, `EntryId eq 'abc'` is an error of the database on PostgreSQL and SQL Server. And on SQL Server through Knex and Kysely, a number that no `bigint` holds, such as `1e20`, stays an error of the driver with the type too, as in 2.x.
+
+One difference has no cure in `types`: **a column of text that holds numbers.** A number of the client is compared with it as text. `code gt 5` does not find `'10'`, and `code eq 1.5` does not find `'1.50'`. In 2.x, SQL Server and MySQL compared such a column as numbers. Do not give it the type `'number'`: that is the mistake of the next list. Keep numbers in a column of numbers, or compare them in your own code.
+
+**When to leave a field without a type.** For some columns the text is the better value:
+
+- **A number with more than about 15 digits,** and an id beyond 2^53. `'number'` would round the first and refuses the second.
+- **A `real` column.** As text, `0.1` finds its row on PostgreSQL and on SQL Server through every adapter. As a number it finds none on SQL Server through Knex and Kysely, and none on PostgreSQL through MikroORM. That was so in 2.x too.
+- **A `money` column on PostgreSQL.** It rounds to two places with a type and without one, and through MikroORM `'number'` is an error of the database there.
+- **A flag column on SQLite through Kysely.** Its driver takes no boolean, so with `'boolean'` every filter on the field is an error. Without a type `true` becomes `'1'`, which finds the rows.
+
+**A mistake in `types` is a mistake in your code.** It throws a plain `Error` on every call of `deserialize()`, also for a filter that does not use the field:
+
+- A key that `fields` cannot give. If it is the client's name of a renamed field, the message says which name to write. The compiler does not see a wrong key.
+- A word that is no type, or a `types` that is no plain object. TypeScript reports a wrong word where the object has the type `FieldTypes`.
+
+The library cannot notice two mistakes:
+
+- **A key that is misspelt, when `fields` holds `'*'`.** Every name can come then, so an unknown key is accepted. The field stays text, which is safe. Only the client's name of a renamed field is still reported.
+- **`'number'` or `'boolean'` for a column that holds text.** The adapter does not see your columns. For this one field, a client's number or flag then reaches the column with that type, and the risk that the text rule closes is open again. Name these two types only for a column that has them. Your users notice this mistake before you do: every search for a word in that column answers 400.
+
+**What stays open.** The rule covers what `deserialize()` reads. Two ways lead around it:
+
+- **`ConditionBuilder.from()` with a condition that a client sent.** `from()` checks the shape of a condition. It does not know your fields or their types. Read each name with `resolveField()` and each value with `resolveValue()`: [Read a condition that comes from outside](condition-format.md#read-a-condition-that-comes-from-outside) shows how.
+- **A value that your own code gives to the builder,** as in `.where('title').eq(body.title)`. The builder takes the value with the type that it has. Check it first.
+
+Text in place of a number costs no speed on PostgreSQL, SQL Server and MySQL: an index on the column is used as before. On SQLite, a search without an index was slower with text.
 
 ## Add the server's own condition
 
@@ -146,7 +235,7 @@ const condition = kendo.deserialize(filter, { fields: ['status'] }).where('tenan
 Do not add the server's condition by putting one more item into the client's filter before the call. Then it stands inside the client's group, and it must be in the list of fields, where the client could use it too.
 
 > [!WARNING]
-> Add your own condition with a call of the builder, as above, and not as data. `eq(tenantId)` throws when the value is `undefined` or `null`. `addCondition({ field: 'tenantId', op: '$eq', value: tenantId })` reads data, and in data `null` means `IS NULL`: with a `tenantId` that is `null`, the query selects the rows that belong to no tenant, without any error. A boolean and an empty text pass both ways, so check the value first when its type is not certain, for example `typeof tenantId === 'number'`.
+> Add your own condition with a call of the builder, as above. `eq(tenantId)` throws when the value is `undefined` or `null`. Do not add it with `addCondition({ field: 'tenantId', op: '$eq', value: tenantId })`. That method reads its argument as data that came from outside, and in data `null` means `IS NULL`: with a `tenantId` that is `null`, the query selects the rows that belong to no tenant, without any error. A boolean and an empty text pass both ways, so check the value first when its type is not certain, for example `typeof tenantId === 'number'`.
 
 ## Answer a bad filter with a 400
 
@@ -177,11 +266,12 @@ Only the reading of the request stands in the `try`. `serialize()` throws a `Con
 |---|---|
 | has a field that is not in the list, or a field name that no condition may hold | `ConditionInputError` |
 | has an operator that does not exist, or a value that the operator does not take | `ConditionInputError` |
+| has a value that does not fit the type of its field, or a text operator for a typed field | `ConditionInputError` |
 | is not an object, or its groups are built wrongly | `ConditionInputError` |
 | is larger than `maxDepth` or `maxValues` allow | `ConditionInputError` |
-| is fine, but `fields` is missing or wrong, `fieldMapping` is passed, or a limit is not a number in its range | `Error` |
+| is fine, but `fields` or `types` is missing or wrong, `fieldMapping` is passed, or a limit is not a number in its range | `Error` |
 
-The message that `deserialize()` and `resolveField()` give names a field only as the client sent it, so you can pass it on. It repeats the client's field, operator and text at full length: escape it where you show it as HTML. `ConditionInputError` extends `Error`, and its `name` is `'ConditionInputError'`.
+The message that `deserialize()` and `resolveField()` give names a field only as the client sent it, so you can pass it on. It repeats the client's field, operator and text. A text of more than 1000 characters is cut there, and the message then gives its full length. Escape the message where you show it as HTML. `ConditionInputError` extends `Error`, and its `name` is `'ConditionInputError'`.
 
 Do not turn every error of this function into a 400. A forgotten list would then look like a mistake of the user, and nobody would repair it.
 
@@ -190,11 +280,20 @@ The same holds for the condition that the function adds itself. `.where('tenantI
 One case is an `Error` although the text of the client causes it. The MikroORM adapter cannot write an escaped pattern for SQLite, so with `dialect: 'sqlite'` it throws for a text filter whose text holds `%`, `_`, `[` or a backslash. See [Text search through MikroORM](adapters.md#text-search-through-mikroorm).
 
 > [!WARNING]
-> An error of the database does not come from this library. The query library throws it when the query runs. Write its full text to the log, and answer the client without it: the text can hold a value of a row, also of another tenant. SQL Server writes such a text when a filter compares a column of text with a number.
+> An error of the database does not come from this library. The query library throws it when the query runs. Write its full text to the log, and answer the client without it: the text can hold values of rows that the caller may not see.
 
 ## Limit the size of a filter
 
-Two options of `deserialize()` limit what a client can send. Both are checked while the filter is read, and a larger filter throws a `ConditionInputError`.
+Two limits bound what a client can send. Set them for the whole service in the constructor. A route that needs another number passes it to `deserialize()`, where it wins over the constructor, upwards and downwards:
+
+```typescript
+const kendo = new KendoFilterAdapter({ maxDepth: 5, maxValues: 500 })
+
+const forGrid = kendo.deserialize(filter, { fields: USER_FIELDS })
+const forExport = kendo.deserialize(filter, { fields: USER_FIELDS, maxValues: 2000 })
+```
+
+Both limits are checked while the filter is read, and a larger filter throws a `ConditionInputError`. The message names the limit that applied.
 
 **`maxDepth`** is the number of groups that may lie inside each other. A filter without a group has no level:
 
@@ -204,18 +303,18 @@ Two options of `deserialize()` limit what a client can send. Both are checked wh
 { logic, filters: [{ field, ... }, { logic, filters: [...] }] }   2 levels
 ```
 
-It is 50 when you do not set it, and it cannot be higher. At 50, a filter whose outer group is an `or` may have 49 levels, because the builder puts such a group into an AND of its own. Below 50 this costs nothing: with `maxDepth: 5`, a filter with an outer `or` may have five levels too. A grid seldom needs more than a few.
+It is 50 when you do not set it, and it cannot be higher. A grid seldom needs more than a few. The limit of 50 has one edge: a filter whose outer group is an `or` may then have 49 levels. With a lower `maxDepth` there is no such edge.
 
-**`maxValues`** is the number of values that the filter compares with. Every test counts at least one, also a test without a value, such as `isnull`. An `in` list counts one for each of its values, and one when it is empty. So a filter of ten thousand tests cannot pass a limit by having no values. There is no limit when you do not set it.
+**`maxValues`** is the number of values that the filter compares with. Every test counts at least one, also a test without a value, such as `isnull`. An `in` list counts one for each of its values, and one when it is empty. So a filter of ten thousand tests cannot pass a limit by having no values. It is 2000 when nobody sets it, and it has no upper bound.
 
-Each value becomes a parameter of the query, and a database takes only so many. SQL Server allows 2100 in a query, and its driver uses two of them itself, so 2098 are left. PostgreSQL allows 65535. Two things make the real number larger than `maxValues`:
+What a database takes decides how low you set it:
 
-- With Knex and Kysely a text filter, such as `contains`, sends two parameters: the pattern and the escape character. On SQL Server, 1049 of them fill a query.
-- Your own query and your own conditions add theirs.
+- **PostgreSQL** allows 65535 parameters in a query. The default is far below that.
+- **SQL Server** allows 2100 parameters, and its driver uses two of them itself, so 2098 are left. Through Knex and Kysely each value is a parameter, and a text filter, such as `contains`, sends two: the pattern and the escape character. Your own query and your own conditions add theirs. So the default of 2000 does not protect SQL Server: 2000 text filters are 4000 parameters, and the query fails with a 500. Choose `maxValues` below 1000 if a filter can consist of text filters only. MikroORM writes the values into the text of the query, so this bound does not hold there.
+- **SQLite** refuses a group of about 1000 tests, with `Expression tree is too large`. A long list in one `in` is no problem. With SQLite, set `maxValues` below 1000.
+- **MySQL:** no bound was measured for it.
 
-So for SQL Server, choose `maxValues` below 1000 if the filter can consist of text filters only.
-
-A limit that is not a whole number in its range, such as `maxDepth: 0`, throws a plain `Error`.
+A limit that is not a whole number in its range, such as `maxDepth: 0`, throws a plain `Error`: in the constructor when it stands there, and in `deserialize()` otherwise.
 
 ## The Kendo operators
 
@@ -238,7 +337,8 @@ The operator names are read without regard to letter case.
 | `isnullorempty` | `$isnull` or `$eq ''` | none |
 | `isnotnullorempty` | `$notnull` and `$ne ''` | none |
 
-- **A value that the operator does not take throws.** A missing value, an object, and a list for any operator but `in` are refused. `null` is a value only for `eq` and `neq`.
+- **A value that the operator does not take throws.** A missing value, an object, and a list for any operator but `in` are refused. `null` is a value only for `eq` and `neq`. A number must be finite: `NaN` and an infinity are refused, also in a text filter.
+- **A number or a flag becomes text in the condition, unless the field has a type.** [Give a value its type](#give-a-value-its-type) says why, and which operators a typed field refuses.
 - **An empty text is a value.** `contains` with `''` finds every row whose field is not `NULL`.
 - **The text of a text filter is escaped.** `%`, `_`, `[` and the backslash in it are searched as they are. `contains` with `100%` becomes the pattern `%100\%%`.
 - **Text filters ignore letter case on PostgreSQL.** On other databases the column decides. The `ignoreCase` of a Kendo filter is not read. With the MikroORM adapter there are more limits. Both are in [Text search](adapters.md#text-search).
@@ -247,8 +347,8 @@ The operator names are read without regard to letter case.
 ## What counts as a group
 
 - **A filter with `logic` and `filters` is a group.** `logic` must be `'and'` or `'or'`, and `filters` a list.
-- **A filter with `field` or `operator` is one test.** If it has only one of `logic` and `filters` beside them, that one is ignored.
-- **A filter with `field` or `operator` and also both `logic` and `filters` is refused.** Code that looks only at `field` would not see the group in it.
+- **A filter with `field` or `operator` is one test.**
+- **A filter that has `field` or `operator` and also `logic` or `filters` is refused.** Code that looks only at `field` would not see the group in it. Kendo itself sends either a test or a group.
 - **A member that holds `null` or `undefined` counts as absent.** So a test with `logic: null` and `filters: null` beside its field is an ordinary test.
 - **An empty group limits nothing.** `{ logic: 'and', filters: [] }` gives a condition that selects every row, before your own conditions are added.
 
@@ -270,9 +370,11 @@ it('keeps the tenant outside an or of the client', () => {
 
   expect(toCondition(filter, USER_FIELDS, 7)).toEqual({
     $and: [
-      { $or: [{ field: 'name', op: '$eq', value: 'Ann' }, { field: 'id', op: '$eq', value: 1 }] },
+      { $or: [{ field: 'name', op: '$eq', value: 'Ann' }, { field: 'id', op: '$eq', value: '1' }] },
       { field: 'tenantId', op: '$eq', value: 7 },
     ],
   })
 })
 ```
+
+The second test also shows the two kinds of values. The `1` of the client is the text `'1'` in the condition, because `EntryId` has no [type](#give-a-value-its-type). The `7` of the server stays a number, because the builder takes a value as your code gives it.

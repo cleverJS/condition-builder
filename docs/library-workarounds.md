@@ -15,7 +15,7 @@ A design choice of the library is not listed here. Those are in the [decision re
 
 ## All entries
 
-The table has one row for each entry of this page: the package that behaves unexpectedly, the fault, and what a service sees of it. "Not cured" means that a service must do something itself. The entries were seen with Knex 3.2.10, Kysely 0.29.10, and MikroORM 6.6.14 and 7.2.16. The tests that an entry names are in `tests/` of the repository and are not part of the package.
+The table has one row for each entry of this page: the package that behaves unexpectedly, the fault, and what a service sees of it. "Not cured" means that a service must do something itself. The entries were seen with Knex 3.3.0, Kysely 0.29.10, MikroORM 6.6.22 and 7.2.17, and `mysql2` 3.27.0. The tests that an entry names are in `tests/` of the repository and are not part of the package.
 
 | Package | Fault | What a service notices |
 |---|---|---|
@@ -30,7 +30,7 @@ The table has one row for each entry of this page: the package that behaves unex
 | Databases | [An empty `IN ()` is an error](#an-empty-in--is-an-error) | `1 = 0` or `1 = 1` in the query, `1 = ?` through Knex |
 | Databases | [SQL Server reads `[` in a pattern](#sql-server-reads--in-a-pattern) | `\[` in escaped text |
 | Databases | [Not every database has an escape character](#not-every-database-has-an-escape-character) | `escape ?` after every `LIKE` |
-| MySQL drivers | [The MySQL mode `NO_BACKSLASH_ESCAPES` breaks the quoting of the drivers](#the-mysql-mode-no_backslash_escapes-breaks-the-quoting-of-the-drivers) | values can write SQL, and every pattern fails. **Not cured** |
+| MySQL drivers, MikroORM | [The MySQL mode `NO_BACKSLASH_ESCAPES` needs a driver that knows it](#the-mysql-mode-no_backslash_escapes-needs-a-driver-that-knows-it) | nothing through Knex and Kysely with the `mysql2` that the library demands. MikroORM does not support the mode. **Not cured** |
 | Databases | [Only PostgreSQL has `ILIKE`](#only-postgresql-has-ilike) | text filters follow the collation elsewhere |
 | SWC | [Minifying removes the names of the exports](#minifying-removes-the-names-of-the-exports) | nothing |
 
@@ -38,16 +38,16 @@ The table has one row for each entry of this page: the package that behaves unex
 
 A field name of a condition goes into the query as a name. Some software reads certain names as something else.
 
-- **Knex writes a `*` in a name without quotes.** The field `users.*` with `$notnull` becomes `"users".* is not null`. PostgreSQL reads that as a test of the whole row, so the result shows which rows have a `NULL` in a column that the query never selected.
-- **MikroORM reads `$exists`, `$some`, `$none` and `$every` as its own operators** when they stand where a property name belongs. A filter on such a "field" is not applied, and the query returns rows that the filter should have excluded.
-- **MikroORM 7 drops a filter on the field `__proto__` without a word.** The query then returns every row, and a delete removes every row. MikroORM 6 fails for it with a `TypeError`.
-- **Some MySQL drivers replace a `?` also inside a quoted name.** The package `mysql`, and `mysql2` before 3.17, put the values into the text of the query themselves. They fill every `?`, also one that stands between the quotes of a column name. With a field such as `name??`, the value of the client lands in the place of the name and goes on as SQL. It can end with a comment, and then the conditions that the server added are cut off. This reaches the Knex and Kysely adapters. `mysql2` from 3.17 leaves a quoted name alone.
+- **Knex writes a `*` in a name without quotes.** The field `users.*` with `$notnull` becomes `"users".* is not null`, and PostgreSQL reads that as a test of the whole row.
+- **MikroORM reads `$exists`, `$some`, `$none` and `$every` as its own operators** when they stand where a property name belongs. A filter on such a "field" is not applied, or the query fails.
+- **MikroORM 7 drops a filter on the field `__proto__` without a word.** MikroORM 6 fails for it with a `TypeError`.
+- **Some MySQL drivers fill a `?` also inside a quoted name.** They put the values into the text of the query themselves. A `?` in a column name then takes a value, and the database reads that value as SQL. The package `mysql` does this, and `mysql2` did it before 3.17. It reaches the Knex and Kysely adapters.
 
 Each of these names can come from a client, as the field of a filter.
 
 - **The library** refuses a field name that starts with `$`, contains `*` or `?`, or is `__proto__`, at every entrance: the builder, `from()`, `addCondition()`, `validateCondition()`, the Kendo adapter with both sides of its `fields`, `resolveField()`, and `serialize()` of all three adapters. The check is `validateFieldName()` in `src/utils/condition-validation.ts`.
 - **For a service:** a column with such a name cannot be named in a condition. Give the field another name there, and map it to the column with [`fieldMapping`](adapters.md#when-the-columns-have-other-names) of `serialize()`. The targets of that map are not checked, because only your code writes them.
-- **Not covered:** with one of these drivers, never map a field to a column whose name holds a `?`, for Knex or Kysely on MySQL. The driver fills that `?` too, with the value of the condition. Most such queries fail with an error of the database. But a name with `??` right after the name of another column, such as `name??` beside `name`, runs that value as SQL, and the value can come from a client. Raise the driver, or rename the column.
+- **Not covered: the package `mysql`.** The targets of `fieldMapping` are not checked. So with this driver, never map a field to a column whose name holds a `?`. Use `mysql2`, or rename the column. With `mysql2` in the version that this library demands, 3.26.7 or later, such a column is safe.
 - **It stays,** also if one of these packages changes. The rule is one for all adapters, so that a condition means the same everywhere. `tests/condition-input.test.ts` tests it at every entrance.
 
 ## MikroORM
@@ -58,7 +58,7 @@ MikroORM writes `LIKE` without an `ESCAPE` part, and a filter has no place for o
 
 - **The library** decides by the `dialect` of the MikroORM adapter. For `'mssql'` it writes the escapes in the form that SQL Server reads without an escape character: `a\_b` becomes `a[_]b`. The function is `toMssqlLikePattern()` in `src/utils/escape-like.ts`. For `'sqlite'` it throws for every pattern with a backslash.
 - **For a service:** `[_]`, `[%]` and `[[]` in the patterns of logged queries on SQL Server. On SQLite, use the Knex or Kysely adapter for text search.
-- **Not covered:** MySQL in the SQL mode `NO_BACKSLASH_ESCAPES`, which [no adapter supports](#the-mysql-mode-no_backslash_escapes-breaks-the-quoting-of-the-drivers). On SQL Server, a pattern that you write yourself with an escape inside a set, such as `[\_x]`, throws, because the set would change its meaning.
+- **Not covered:** MySQL in the SQL mode `NO_BACKSLASH_ESCAPES`. MikroORM does not support it: [do not give MikroORM a connection with this mode](#the-mysql-mode-no_backslash_escapes-needs-a-driver-that-knows-it). On SQL Server, a pattern that you write yourself with an escape inside a set, such as `[\_x]`, throws, because the set would change its meaning.
 - **It can go** when a MikroORM filter can name the escape character, and the value still goes out as `nvarchar` on SQL Server (see the next entry). Then `toMssqlLikePattern()` and the refusal for SQLite go. The pattern rows of `tests/adapter-parity.test.ts` and `tests/like-escaping.test.ts` must pass.
 - **More:** [Text search through MikroORM](adapters.md#text-search-through-mikroorm)
 
@@ -73,10 +73,10 @@ MikroORM sends the value of a string property to SQL Server as `nvarchar`. It se
 
 ### `$not` is refused inside a property
 
-MikroORM 6 refuses `{ name: { $not: { $like: 'a%' } } }` with `The operator "not" is not permitted`. MikroORM 7 does not refuse it, and writes SQL that the database refuses.
+MikroORM 6 refuses `{ name: { $not: { $like: 'a%' } } }` with `The operator "not" is not permitted`, also in 6.6.22. MikroORM 7 wrote SQL for it that the database refused, and gives the right rows from 7.2.17 on.
 
 - **The library** puts the negation around the whole filter: `{ $not: { name: { $like: 'a%' } } }`. This holds for `$notlike` and `$notilike`. The code is `#convertPattern()` in `src/adapters/MikroOrmConditionAdapter.ts`.
-- **It stays.** The outer form is valid MikroORM, so nothing is gained by changing it back.
+- **It stays** as long as the library accepts MikroORM 6. The outer form gives the right rows in both lines, so a second form for version 7 would gain nothing.
 
 ### `getKysely()` throws before the first connection
 
@@ -108,7 +108,7 @@ Knex runs the callback of a nested `where()` only when the query is compiled. Th
 The driver `better-sqlite3` takes only numbers, text, big integers, buffers and `null`. Kysely passes a boolean or a `Date` on as it is, and the query fails with `SQLite3 can only bind numbers, strings, bigints, buffers, and null`. Knex converts these values, so the same condition works through the Knex adapter.
 
 - **The library does not cure this.** On SQLite with Kysely, write the value as the table stores it: `1` or `0` for a boolean, and text or a number for a date. Or use the Knex adapter.
-- **It can go** when the tests with "known defect" in their name fail in `tests/adapter-parity.test.ts`. They expect this error.
+- **It can go** when the tests with "known defect" in their name fail in `tests/adapter-parity.test.ts` and in `tests/client-value-databases.test.ts`. They expect this error.
 
 ## The databases
 
@@ -134,16 +134,14 @@ PostgreSQL and MySQL read a backslash in a pattern as the escape character. SQLi
 - **The library** names it in every pattern of the Knex and Kysely adapters: `like ? escape ?`, with the backslash as a parameter. So an escaped pattern selects the same rows on all four databases.
 - **It stays.**
 
-### The MySQL mode `NO_BACKSLASH_ESCAPES` breaks the quoting of the drivers
+### The MySQL mode `NO_BACKSLASH_ESCAPES` needs a driver that knows it
 
-In this SQL mode, a backslash in a quoted text is an ordinary character. The MySQL drivers put the values into the text of the query themselves, and they quote with backslashes. Two things follow:
+In this SQL mode, a backslash in a quoted text is an ordinary character. A driver that writes the values into the text of the query has to know the mode. With a driver that does not, a query is not safe in this mode, with every query library and also without this one. The patterns of the Knex and Kysely adapters then fail too, with error 1210, `Incorrect arguments to ESCAPE`.
 
-- **Any value can write SQL,** with every query library and also without this one. The driver writes a `'` in a value as `\'`, and in this mode that ends the text. A filter for the name `' or 1=1 -- ` then returns every row.
-- **Every pattern fails** through the Knex and Kysely adapters. They name the backslash as the escape character, the driver writes it as `'\\'`, and MySQL reads two characters where one is allowed: error 1210, `Incorrect arguments to ESCAPE`. Through MikroORM an escaped pattern finds the wrong rows.
-
-- **The library does not cure this.** The fault is in the mode and the driver.
-- **For a service:** do not use `NO_BACKSLASH_ESCAPES` with a driver that writes the values into the text of the query. A statement that is prepared on the server, as `execute()` of `mysql2` sends it, carries the values apart and is not affected.
-- **It stays.** No test covers this mode. It was seen on MySQL 8.4 with `mysql2` 3.24.
+- **The library does not cure this. The driver does.** `mysql2` reads the mode of the session from 3.25.0 on, and this library demands 3.26.7 or later wherever `mysql2` is installed. With it, the Knex and Kysely adapters select the right rows in this mode, for plain values and for patterns. `tests/mysql-no-backslash-escapes.test.ts` runs that on a live server. The driver learns the mode from the answers of the server. Where it can learn it too late, as with a mode that the server sets through `init_connect`, `mysql2` has the option `noBackslashEscapes`.
+- **Not covered: the package `mysql`.** It does not know the mode. Use `mysql2`.
+- **Not covered: MikroORM.** MikroORM 6 and 7 do not support this mode. Do not give MikroORM a connection with it. That includes a query that MikroORM 6 hands to the Knex adapter. Run the queries that need the mode through Knex or Kysely, on a connection of their own.
+- **The note about MikroORM can go** when MikroORM supports the mode. Its [pull request 8785](https://github.com/mikro-orm/mikro-orm/pull/8785) for it was closed without a merge on 2026-11-20. No test of this repository runs MikroORM in this mode.
 
 ### Only PostgreSQL has `ILIKE`
 
