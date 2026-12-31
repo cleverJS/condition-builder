@@ -2,11 +2,13 @@ import type { FilterQuery } from '@mikro-orm/core'
 
 import { Condition, ConditionGroup, ConditionItem } from '../builder'
 import {
+  completeLikePattern,
   isConditionGroup,
   ISqlAdapterOptions,
   likeOperator,
   mapFieldName,
   PATTERN_OPS,
+  quote,
   requireDialect,
   SqlDialect,
   toMssqlLikePattern,
@@ -96,11 +98,11 @@ export class MikroOrmConditionAdapter implements IConditionSerializer<FilterQuer
     const { negated, like } = likeOperator(op, this.#dialect)
     if (this.#dialect === 'sqlite' && value.includes('\\')) {
       throw new Error(
-        `field '${field}': operator ${op}: SQLite does not read '\\' in the pattern as an escape character through MikroORM, ` +
+        `field ${quote(field)}: operator ${op}: SQLite does not read '\\' in the pattern as an escape character through MikroORM, ` +
           'and the filter would select the wrong rows. Use the Knex or Kysely adapter for this condition.'
       )
     }
-    const pattern = this.#dialect === 'mssql' ? toMssqlLikePattern(value) : value
+    const pattern = this.#dialect === 'mssql' ? toMssqlLikePattern(value) : completeLikePattern(value)
     const filter = at({ [`$${like}`]: pattern })
     // MikroORM rejects $not inside a property filter ("The operator "not" is not permitted"),
     // so the negation wraps the whole filter instead

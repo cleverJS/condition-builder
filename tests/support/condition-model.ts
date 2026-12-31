@@ -30,11 +30,13 @@ export const ROWS: IRow[] = [
   { id: 11, name: '', code: 'ee', qty: 2, active: true, created: day(11) },
   { id: 12, name: 'x[^a-z]y', code: 'aa', qty: 3, active: true, created: day(12) },
   { id: 13, name: "it's ? :x $1", code: 'aa', qty: 4, active: true, created: day(13) },
+  { id: 14, name: 'ends\\\\', code: 'cc', qty: 6, active: false, created: day(14) },
 ]
 
 /** The collation decides about letter case in LIKE, not the library: these are the defaults of the test servers. */
 const LIKE_IGNORES_CASE: Record<SqlDialect, boolean> = { postgres: false, sqlite: true, mysql: true, mssql: true }
 
+/** A backslash at the end that escapes nothing means a backslash. */
 function likeMatches(text: string, pattern: string, ignoreCase: boolean): boolean {
   const source = pattern.replace(/\\([\s\S])|[\s\S]/g, (char, escaped?: string) => {
     if (escaped === undefined && char === '%') return '[\\s\\S]*'

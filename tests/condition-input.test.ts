@@ -19,6 +19,7 @@ import { KNOWN_OPERATORS } from '../src/utils'
 import { forKnex, forKysely, forMikroOrm } from './support/adapters'
 
 const JAN_2 = new Date(Date.UTC(2026, 0, 2))
+const INVALID_DATE = new Date(NaN)
 
 const raw = (op: string, value?: unknown): ConditionItem => (value === undefined ? { field: 'f', op } : { field: 'f', op, value }) as ConditionItem
 
@@ -115,11 +116,24 @@ const VALUES: Record<string, unknown> = {
   'two bigints': [1n, 2n],
   'a Buffer': Buffer.from('a'),
   'a RegExp': /^a/,
+  zero: 0,
+  'minus zero': -0,
+  'the largest number': Number.MAX_VALUE,
+  'the oldest Date': new Date(-8.64e15),
+  'the smallest and the largest number': [-Number.MAX_VALUE, Number.MAX_VALUE],
+  NaN,
+  Infinity,
+  '-Infinity': -Infinity,
+  'an invalid Date': INVALID_DATE,
+  'a number and NaN': [1, NaN],
+  'an infinity and a number': [-Infinity, 1],
+  'a Date and an invalid one': [JAN_2, INVALID_DATE],
 }
 
 // docs/building-conditions.md
-const COMPARABLE = ['text', 'a number', 'a Date']
-const LISTS = ['an empty array', 'one number', 'two numbers', 'three numbers']
+const COMPARABLE = ['text', 'a number', 'a Date', 'zero', 'minus zero', 'the largest number', 'the oldest Date']
+const LISTS = ['an empty array', 'one number', 'two numbers', 'three numbers', 'the smallest and the largest number']
+const RANGES = ['two numbers', 'two Dates', 'the smallest and the largest number']
 const ACCEPTS: Record<string, string[]> = {
   $eq: [...COMPARABLE, 'a boolean', 'null'],
   $ne: [...COMPARABLE, 'a boolean', 'null'],
@@ -134,8 +148,8 @@ const ACCEPTS: Record<string, string[]> = {
   $in: LISTS,
   $notin: LISTS,
   $nin: LISTS,
-  $between: ['two numbers', 'two Dates'],
-  $notbetween: ['two numbers', 'two Dates'],
+  $between: RANGES,
+  $notbetween: RANGES,
   $isnull: ['no value'],
   $notnull: ['no value'],
 }
@@ -246,6 +260,48 @@ describe('the builder takes the same values, but no empty list and no null, and 
     expect(() => ConditionBuilder.create({ EntryId: undefined })).toThrow(
       new Error("condition (field 'EntryId'): value is required for operator $eq")
     )
+  })
+})
+
+describe('the error for a number that is not finite and for an invalid Date says what is wrong', () => {
+  const refusal = (op: string, got: string): string => `condition (field 'f'): ${op} requires finite numbers and valid dates, got ${got}`
+
+  describe.each<[op: string, value: unknown, got: string]>([
+    ['$eq', NaN, 'NaN'],
+    ['$ne', Infinity, 'Infinity'],
+    ['$gt', -Infinity, '-Infinity'],
+    ['$lte', INVALID_DATE, 'Invalid Date'],
+    ['$in', [1, NaN], 'NaN'],
+    ['$notin', [Infinity, 1], 'Infinity'],
+    ['$between', [1, Infinity], 'Infinity'],
+    ['$notbetween', [INVALID_DATE, JAN_2], 'Invalid Date'],
+  ])('%s with %s', (op, value, got) => {
+    it.each<Entrance>([
+      ...ENTRANCES,
+      ['the constructor', (condition) => new ConditionBuilder(condition)],
+      ['addCondition()', (condition) => ConditionBuilder.create().addCondition(condition as ConditionItem)],
+      ['validateConditionItem()', (condition) => validateConditionItem(condition)],
+    ])('in data: %s', (_entrance, enter) => {
+      expect(() => enter(raw(op, value))).toThrow(new ConditionInputError(refusal(op, got)))
+    })
+
+    it.each<[string, () => unknown]>([
+      ['where(field, op, value)', () => ConditionBuilder.create().where('f', op as never, value as never)],
+      ['create(field, op, value)', () => ConditionBuilder.create('f', op as never, value as never)],
+      ['{ field: { $eq: value } }', () => ConditionBuilder.create({ f: { [op]: value } } as never)],
+      ['{ field: { op, value } }', () => ConditionBuilder.create({ f: { op, value } } as never)],
+    ])('in a call: %s', (_name, call) => {
+      expect(call).toThrow(new Error(refusal(op, got)))
+    })
+  })
+
+  it.each<[string, string, () => unknown]>([
+    ['{ field: value }', refusal('$eq', 'NaN'), () => ConditionBuilder.create({ f: NaN })],
+    ['{ field: [value] }', refusal('$in', 'Infinity'), () => ConditionBuilder.create({ f: [1, Infinity] })],
+    ['where(field).eq()', refusal('$eq', 'Invalid Date'), () => ConditionBuilder.create().where('f').eq(INVALID_DATE)],
+    ['where(field).between()', refusal('$between', 'NaN'), () => ConditionBuilder.create().where('f').between(NaN, 1)],
+  ])('in a call: %s', (_name, text, call) => {
+    expect(call).toThrow(new Error(text))
   })
 })
 
@@ -805,20 +861,18 @@ describe('Kendo input', () => {
     ['an empty group beside the filter', { ...leaf, logic: 'or', filters: [] }],
     ['a field beside the group', { logic: 'or', filters: hidden, field: 'f' }],
     ['an operator beside the group', { logic: 'or', filters: hidden, operator: 'eq' }],
+    ['only a logic beside the filter', { ...leaf, logic: 'or' }],
+    ['only filters beside the filter', { ...leaf, filters: hidden }],
+    ['only empty filters beside the filter', { ...leaf, filters: [] }],
+    ['filters and a logic that is null beside the filter', { ...leaf, logic: null, filters: hidden }],
+    ['a logic and filters that are null beside the filter', { ...leaf, logic: 'or', filters: null }],
+    ['only a field beside a logic', { field: 'f', logic: 'or' }],
+    ['only an operator beside filters', { operator: 'eq', filters: hidden }],
   ])('refuses %s', (_name, both) => {
-    const message = /^Kendo filter (for field 'f'|with 'field' or 'operator') must not contain 'logic' and 'filters'$/
+    const message = /^Kendo filter (for field 'f'|with 'field' or 'operator') must not contain 'logic' or 'filters'$/
     expect(parse(both)).toThrow(message)
     expect(parse({ logic: 'and', filters: [leaf, both] })).toThrow(message)
-  })
-
-  it.each([
-    ['only a logic', { ...leaf, logic: 'or' }],
-    ['only filters', { ...leaf, filters: hidden }],
-    ['only empty filters', { ...leaf, filters: [] }],
-    ['filters and a logic that is null', { ...leaf, logic: null, filters: hidden }],
-    ['a logic and filters that are null', { ...leaf, logic: 'or', filters: null }],
-  ])('a filter with %s beside it is read as the filter', (_name, filter) => {
-    expect(read(filter).build()).toEqual(ITEM)
+    expect(parse({ logic: 'and', filters: [leaf, { logic: 'or', filters: [both] }] })).toThrow(message)
   })
 
   it('a group without filters is refused', () => {

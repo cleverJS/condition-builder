@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { Condition, ConditionInputError, resolveField } from '../src'
+import { Condition, ConditionInputError, IDeserializationLimits, resolveField } from '../src'
 import {
   AdapterType,
   AllowedFields,
@@ -309,14 +309,21 @@ describe('KendoFilterAdapter', () => {
           expect(() => adapter.deserialize({ field: 'name', operator, value }, ANY)).toThrow(message)
         })
       }
+
+      it.each([NaN, JSON.parse('1e999') as number, -Infinity])(`throws when ${operator} gets the number %s`, (value) => {
+        expect(() => adapter.deserialize({ field: 'name', operator, value }, ANY)).toThrow(
+          new ConditionInputError(`Kendo '${operator}' filter for field 'name' requires a finite number, got ${value}`)
+        )
+      })
     }
 
-    it('keeps text filters with an empty string, zero and false', () => {
+    it('keeps text filters with an empty string, zero, false and the word Infinity', () => {
       const pattern = (value: unknown) => adapter.deserialize({ field: 'name', operator: 'contains', value }, ANY).build()
 
       expect(pattern('')).toEqual({ field: 'name', op: '$ilike', value: '%%' })
       expect(pattern(0)).toEqual({ field: 'name', op: '$ilike', value: '%0%' })
       expect(pattern(false)).toEqual({ field: 'name', op: '$ilike', value: '%false%' })
+      expect(pattern('Infinity')).toEqual({ field: 'name', op: '$ilike', value: '%Infinity%' })
     })
   })
 
@@ -506,12 +513,16 @@ describe('KendoFilterAdapter', () => {
         ]),
         ['eq without a value', { operator: 'eq' }],
         ['neq with an object', { operator: 'neq', value: { $ne: null } }],
+        ['gt with a number that JSON.parse() turns into Infinity', { operator: 'gt', value: JSON.parse('1e999') }],
+        ['in with NaN', { operator: 'in', value: [1, NaN] }],
+        ['contains with NaN', { operator: 'contains', value: NaN }],
         ['contains with an object that has no text', { operator: 'contains', value: { toString: 1 } }],
         ['no operator', { value: 1 }],
         ['an unknown operator', { operator: 'near', value: 1 }],
         ['an operator from the prototype', { operator: 'constructor', value: 1 }],
         ['the operator __proto__', { operator: '__proto__', value: 1 }],
         ['a group beside the filter', { operator: 'eq', value: 1, logic: 'or', filters: [] }],
+        ['only a logic beside the filter', { operator: 'eq', value: 1, logic: 'or' }],
       ]
 
       it.each(BAD)('%s', (_name, rest) => {
@@ -524,7 +535,7 @@ describe('KendoFilterAdapter', () => {
       it('and no field when the client sent none', () => {
         const filter = { operator: 'eq', logic: 'or', filters: [] } as unknown as KendoFilter
         expect(() => adapter.deserialize(filter, ANY)).toThrow(
-          new ConditionInputError("Kendo filter with 'field' or 'operator' must not contain 'logic' and 'filters'")
+          new ConditionInputError("Kendo filter with 'field' or 'operator' must not contain 'logic' or 'filters'")
         )
       })
     })
@@ -594,9 +605,70 @@ describe('KendoFilterAdapter', () => {
       expect(() => adapter.deserialize(filter, { fields: ['f'], maxValues: 20_000 })).not.toThrow()
     })
 
-    it('has no limit for the values unless one is given', () => {
-      const value = Array.from({ length: 10_000 }, (_, index) => index)
-      expect(() => adapter.deserialize({ field: 'f', operator: 'in', value }, { fields: ['f'] })).not.toThrow()
+    const list = (length: number): KendoFilter => ({ field: 'f', operator: 'in', value: Array.from({ length }, (_, index) => index) })
+    const tests = (length: number): KendoFilter => ({ logic: 'or', filters: Array.from({ length }, () => leaf) })
+
+    it.each<[limit: number, where: string, limits: IDeserializationLimits | undefined, options: IDeserializationLimits]>([
+      [2000, 'neither place', undefined, {}],
+      [2000, 'an empty object in the constructor', {}, {}],
+      [2000, 'undefined in the constructor', { maxValues: undefined }, {}],
+      [2000, 'a constructor that sets only maxDepth', { maxDepth: 3 }, {}],
+      [500, 'the constructor', { maxValues: 500 }, {}],
+      [5000, 'the constructor, above the built-in limit', { maxValues: 5000 }, {}],
+      [500, 'the constructor, with undefined in the call', { maxValues: 500 }, { maxValues: undefined }],
+      [5000, 'the call', undefined, { maxValues: 5000 }],
+      [10_000, 'the call, above the one of the constructor', { maxValues: 500 }, { maxValues: 10_000 }],
+      [3, 'the call, below the one of the constructor', { maxValues: 500 }, { maxValues: 3 }],
+    ])('%i values pass and one more does not, when maxValues comes from %s', (limit, _where, limits, options) => {
+      const limited = new KendoFilterAdapter(limits)
+      for (const filter of [list, tests]) {
+        expect(() => limited.deserialize(filter(limit), { fields: ['f'], ...options })).not.toThrow()
+        expect(() => limited.deserialize(filter(limit + 1), { fields: ['f'], ...options })).toThrow(tooMany(limit))
+      }
+    })
+
+    it.each<[limit: number, where: string, limits: IDeserializationLimits | undefined, options: IDeserializationLimits]>([
+      [50, 'neither place', undefined, {}],
+      [50, 'undefined in the constructor', { maxDepth: undefined }, {}],
+      [50, 'a constructor that sets only maxValues', { maxValues: 500 }, {}],
+      [3, 'the constructor', { maxDepth: 3 }, {}],
+      [3, 'the constructor, with undefined in the call', { maxDepth: 3 }, { maxDepth: undefined }],
+      [5, 'the call, above the one of the constructor', { maxDepth: 3 }, { maxDepth: 5 }],
+      [2, 'the call, below the one of the constructor', { maxDepth: 3 }, { maxDepth: 2 }],
+    ])('%i levels pass and one more does not, when maxDepth comes from %s', (limit, _where, limits, options) => {
+      const limited = new KendoFilterAdapter(limits)
+      expect(() => limited.deserialize(nested(limit), { fields: ['f'], ...options })).not.toThrow()
+      expect(() => limited.deserialize(nested(limit + 1), { fields: ['f'], ...options })).toThrow(
+        new ConditionInputError(`Maximum nesting depth of ${limit} exceeded`)
+      )
+    })
+
+    it('the limits of one adapter, and those of one call, hold for no other', () => {
+      const [strict, loose] = [new KendoFilterAdapter({ maxValues: 1 }), new KendoFilterAdapter({ maxValues: 3 })]
+      const read =
+        (kendo: KendoFilterAdapter, options: IDeserializationLimits = {}) =>
+        () =>
+          kendo.deserialize(list(3), { fields: ['f'], ...options })
+      expect(read(loose)).not.toThrow()
+      expect(read(strict, { maxValues: 3 })).not.toThrow()
+      expect(read(strict)).toThrow(tooMany(1))
+      expect(read(loose, { maxValues: 2 })).toThrow(tooMany(2))
+      expect(read(loose)).not.toThrow()
+      expect(read(new KendoFilterAdapter())).not.toThrow()
+    })
+
+    it.each<[IDeserializationLimits, string]>([
+      [{ maxValues: 0 }, `Option 'maxValues' must be a whole number from 1 to ${Number.MAX_SAFE_INTEGER}, got '0' (number)`],
+      [{ maxDepth: 51 }, "Option 'maxDepth' must be a whole number from 1 to 50, got '51' (number)"],
+    ])('the constructor refuses %o', (limits, text) => {
+      expect(() => new KendoFilterAdapter(limits)).toThrow(new Error(text))
+    })
+
+    it('the constructor takes no list of fields', () => {
+      // @ts-expect-error -- `fields` belongs to one route, and an adapter serves all of them
+      const kendo = new KendoFilterAdapter({ fields: ['f'] })
+      // @ts-expect-error -- so the call still needs it
+      expect(() => kendo.deserialize(leaf, {})).toThrow(/^'fields' is missing or wrong/)
     })
 
     it.each<[string, KendoFilter, object]>([

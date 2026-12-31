@@ -10,6 +10,7 @@ import {
   normalizeOperator,
   NULL_OPS,
   pruneEmptyGroups,
+  quote,
   requireLevel,
   validateCondition,
   validateConditionItem,
@@ -224,17 +225,19 @@ export class ConditionBuilder<TSchema = Record<string, any>> {
   }
 
   #handleOperatorCondition(field: string, op: unknown, value: unknown): ConditionBuilder<TSchema> {
+    // Comes first, because it refuses a forgotten field, and the errors below repeat the field
+    const fieldBuilder = new FieldBuilder<TSchema>(this, field)
     if (typeof op !== 'string' || !KNOWN_OPERATORS.has(normalizeOperator(op))) {
-      throw new Error(`Unknown operator: ${String(op)} (field '${field}')`)
+      throw new Error(`Unknown operator: ${quote(String(op), '')} (field ${quote(field)})`)
     }
     const canonical = normalizeOperator(op)
     if (BETWEEN_OPS.has(canonical)) {
-      validateOperatorValue(canonical, value, `condition (field '${field}')`, Error)
+      validateOperatorValue(canonical, value, `condition (field ${quote(field)})`, Error)
     }
     if (NULL_OPS.has(canonical) && value !== undefined && typeof value !== 'boolean') {
-      throw new Error(`condition (field '${field}'): ${canonical} accepts only a boolean or no value`)
+      throw new Error(`condition (field ${quote(field)}): ${canonical} accepts only a boolean or no value`)
     }
-    return this.#applyOperator(new FieldBuilder<TSchema>(this, field), canonical, value)
+    return this.#applyOperator(fieldBuilder, canonical, value)
   }
 
   #applyOperator(fb: FieldBuilder<TSchema>, op: string, value: unknown): ConditionBuilder<TSchema> {
@@ -294,18 +297,18 @@ export class ConditionBuilder<TSchema = Record<string, any>> {
 
     const entries = Object.entries(value)
     if (entries.length === 0) {
-      throw new Error(`Empty object is not a valid condition for field '${key}'`)
+      throw new Error(`Empty object is not a valid condition for field ${quote(key)}`)
     }
 
     const addAll = (): void => {
       for (const [opKey, opValue] of entries) {
         const canonical = normalizeOperator(opKey)
         if (!KNOWN_OPERATORS.has(canonical)) {
-          throw new Error(`Invalid operator key '${opKey}' for field '${key}'`)
+          throw new Error(`Invalid operator key ${quote(opKey)} for field ${quote(key)}`)
         }
         // $isnull and $notnull do without a value elsewhere, but here a forgotten one would count as true
         if (opValue === undefined) {
-          throw new Error(`condition (field '${key}'): value is required for operator ${canonical}`)
+          throw new Error(`condition (field ${quote(key)}): value is required for operator ${canonical}`)
         }
         this.#handleOperatorCondition(key, canonical, opValue)
       }
@@ -321,19 +324,19 @@ export class ConditionBuilder<TSchema = Record<string, any>> {
 
   #handleExplicitOperatorDescriptor(key: string, value: Record<string, unknown>): void {
     if (typeof value.op !== 'string') {
-      throw new Error(`Operator must be a string in explicit operator format for field '${key}'`)
+      throw new Error(`Operator must be a string in explicit operator format for field ${quote(key)}`)
     }
     // Only keys that look like an operator: a whole item, { [item.field]: item }, may hold others
     const lost = Object.keys(value).find((name) => name.startsWith('$') || KNOWN_OPERATORS.has(normalizeOperator(name)))
     if (lost !== undefined) {
       throw new Error(
-        `condition (field '${key}'): '${lost}' must not stand beside 'op'. Write each operator as a key, such as { $gte: 18, $lte: 65 }`
+        `condition (field ${quote(key)}): ${quote(lost)} must not stand beside 'op'. Write each operator as a key, such as { $gte: 18, $lte: 65 }`
       )
     }
     const canonical = normalizeOperator(value.op)
     // Null operators are the only ones that work without a value
     if (canonical !== '$isnull' && canonical !== '$notnull' && (!('value' in value) || value.value === undefined)) {
-      throw new Error(`Missing 'value' property in explicit operator format for field '${key}'`)
+      throw new Error(`Missing 'value' property in explicit operator format for field ${quote(key)}`)
     }
     this.#handleOperatorCondition(key, canonical, value.value)
   }

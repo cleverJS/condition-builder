@@ -28,18 +28,25 @@ export interface ISerializationOptions {
 export type AllowedFields = '*' | ReadonlyArray<string | FieldNameMapping> | ReadonlySet<string> | FieldNameMapping
 
 /**
- * Options for deserialization
+ * The size of the filter that a client may send. In the constructor of `KendoFilterAdapter` a limit holds for every call
+ * of that adapter, and in `deserialize()` it wins over the one of the constructor.
  */
-export interface IDeserializationOptions {
-  /** The names that this client may filter by. A filter with any other field throws. */
-  fields: AllowedFields
+export interface IDeserializationLimits {
   /** How many levels of groups the client's filter may have: 50 at most, which is also the default. */
   maxDepth?: number
   /**
-   * How many values the client's filter may compare with. There is no limit without this option.
+   * How many values the client's filter may compare with: 2000 by default, and more or fewer with this option.
    * Each value of a list counts. A test without a value and an empty list count as one.
    */
   maxValues?: number
+}
+
+/**
+ * Options for deserialization
+ */
+export interface IDeserializationOptions extends IDeserializationLimits {
+  /** The names that this client may filter by. A filter with any other field throws. */
+  fields: AllowedFields
 }
 
 export interface IConditionSerializer<TOutput> {

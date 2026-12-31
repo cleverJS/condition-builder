@@ -16,7 +16,19 @@ export function escapeLikeValue(value: string): string {
   return value.replace(/[%_\\[]/g, '\\$&')
 }
 
-/** Never throws for the output of escapeLikeValue(): every `[` in it is escaped, so it has no character class. */
+/**
+ * Double a last `\` that escapes nothing, so that it means a backslash. As it is, PostgreSQL refuses such a
+ * pattern, and SQL Server and SQLite find no row. A pattern that is finished comes back unchanged.
+ */
+export function completeLikePattern(pattern: string): string {
+  return pattern.replace(/\\[\s\S]?/g, (escape) => (escape === '\\' ? '\\\\' : escape))
+}
+
+/**
+ * Never throws for the output of escapeLikeValue(): every `[` in it is escaped, so it has no character class.
+ * Outside a class, a last `\` that escapes nothing stays: without an ESCAPE clause, SQL Server reads it as a backslash.
+ * Inside a class, also one that is never closed, the function throws for every `\`.
+ */
 export function toMssqlLikePattern(pattern: string): string {
   return pattern.replace(/\\([\s\S])|\[(?:\\[\s\S]?|[^\]\\])*/g, (match, char?: string) => {
     if (char !== undefined) {

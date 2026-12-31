@@ -1,7 +1,7 @@
 import { AllowedFields, FieldNameMapping, IDeserializationOptions, ISerializationOptions } from '../adapters/interfaces/IConditionAdapter'
 
 import { ConditionInputError } from './condition-input-error'
-import { describe, validateFieldName } from './condition-validation'
+import { describe, quote, validateFieldName } from './condition-validation'
 
 export function mapFieldName(fieldName: string, options?: ISerializationOptions): string {
   const mapping = options?.fieldMapping
@@ -53,7 +53,7 @@ export function fieldResolver(options: IDeserializationOptions | undefined): (cl
     validateFieldName(clientName, 'request')
     const target = targets.get(clientName) ?? (items.includes('*') ? clientName : undefined)
     if (target === undefined) {
-      throw new ConditionInputError(`Field '${clientName}' is not allowed`)
+      throw new ConditionInputError(`Field ${quote(clientName)} is not allowed`)
     }
     return target
   }

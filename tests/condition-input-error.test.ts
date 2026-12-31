@@ -63,6 +63,7 @@ const READS_DATA: Case[] = [
   ['from(): an unknown operator', () => from({ ...ITEM, op: '$bogus' })],
   ['from(): a refused name', () => from({ ...ITEM, field: 'users.*' })],
   ['from(): a wrong value', () => from({ ...ITEM, value: {} })],
+  ['from(): a number that is not finite', () => from({ ...ITEM, value: NaN })],
   ['from(): a value beside $isnull', () => from({ ...ITEM, op: '$isnull' })],
   ['from(): no value', () => from({ field: 'f', op: '$eq' })],
   ['from(): a value that cannot be cloned', () => from({ ...ITEM, value: () => 1 })],
@@ -95,17 +96,34 @@ const READS_DATA: Case[] = [
   ['Kendo: no operator', () => kendo({ field: 'f', value: 1 })],
   ['Kendo: an unknown operator', () => kendo({ ...LEAF, operator: 'near' })],
   ['Kendo: a text operator without a text', () => kendo({ ...LEAF, operator: 'contains', value: null })],
+  ['Kendo: a text operator with a number that is not finite', () => kendo({ ...LEAF, operator: 'contains', value: JSON.parse('1e999') })],
   ['Kendo: in without a list', () => kendo({ ...LEAF, operator: 'in' })],
   ['Kendo: a value that the condition refuses', () => kendo({ ...LEAF, value: {} })],
+  ['Kendo: a number that JSON.parse() turns into Infinity', () => kendo({ ...LEAF, value: JSON.parse('1e999') })],
   ['Kendo: filters is no array', () => kendo({ logic: 'and', filters: {} })],
   ['Kendo: an unknown logic', () => kendo({ logic: 'xor', filters: [] })],
   ['Kendo: a logic that has no text', () => kendo({ logic: { toString: 1 }, filters: [] })],
   ['Kendo: a filter and a group', () => kendo({ ...LEAF, logic: 'and', filters: [] })],
+  ['Kendo: a filter with only the logic of a group', () => kendo({ ...LEAF, logic: 'and' })],
   ['Kendo: too deep', () => kendo({ logic: 'and', filters: [{ logic: 'or', filters: [LEAF] }] }, { ...FIELDS, maxDepth: 1 })],
   ['Kendo: too many values', () => kendo({ ...LEAF, operator: 'in', value: [1, 2] }, { ...FIELDS, maxValues: 1 })],
+  [
+    'Kendo: too many values for the adapter',
+    () => new KendoFilterAdapter({ maxValues: 1 }).deserialize({ ...LEAF, operator: 'in', value: [1, 2] }, FIELDS),
+  ],
 ]
 
+/** The rest of a call where(field, ...rest) in which the field was forgotten. */
+const AFTER_THE_FIELD: unknown[][] = [['$eq', 1], ['$between', [1, 2]], ['$between', [1]], ['$isnull'], ['$isnull', 'x'], ['$bogus', 1], [undefined]]
+const FORGOTTEN_FIELD: Case[] = [undefined, null, '', ' '].flatMap((field) =>
+  AFTER_THE_FIELD.map((rest): Case => {
+    const shown = [field, ...rest].map((part) => JSON.stringify(part) ?? 'undefined')
+    return [`where(${shown.join(', ')})`, () => where(field, ...rest)]
+  })
+)
+
 const WRITTEN_IN_CODE: Case[] = [
+  ...FORGOTTEN_FIELD,
   [
     'where(field).eq(undefined)',
     () =>
@@ -128,6 +146,8 @@ const WRITTEN_IN_CODE: Case[] = [
         .gt(null as never),
   ],
   ['where(field).in([])', () => ConditionBuilder.create().where('f').in([])],
+  ['where(field).eq(): a number that is not finite', () => ConditionBuilder.create().where('f').eq(NaN)],
+  ['where(field, op, value): a range to an infinity', () => where('f', '$between', [1, Infinity])],
   [
     'where(field).eq(): a Date that cannot be cloned',
     () =>
@@ -182,10 +202,13 @@ const WRITTEN_IN_CODE: Case[] = [
   ['fields with a refused name', () => kendo(LEAF, { fields: { f: 'users.*' } })],
   ['fields with an empty name', () => kendo(LEAF, { fields: [''] })],
   ['fields with two targets for one name', () => kendo(LEAF, { fields: ['f', { f: 'g' }] })],
-  ...[0, 51, -1, 1.5, NaN, '5', null].map((maxDepth): Case => [`maxDepth: ${String(maxDepth)}`, () => kendo(LEAF, { ...FIELDS, maxDepth })]),
-  ...[0, -1, 1.5, NaN, Infinity, '500', null].map((maxValues): Case => [
-    `maxValues: ${String(maxValues)}`,
-    () => kendo(LEAF, { ...FIELDS, maxValues }),
+  ...[0, 51, -1, 1.5, NaN, '5', null].flatMap((maxDepth): Case[] => [
+    [`maxDepth: ${String(maxDepth)}`, () => kendo(LEAF, { ...FIELDS, maxDepth })],
+    [`maxDepth: ${String(maxDepth)} in the constructor`, () => new KendoFilterAdapter({ maxDepth } as never)],
+  ]),
+  ...[0, -1, 1.5, NaN, Infinity, '500', null].flatMap((maxValues): Case[] => [
+    [`maxValues: ${String(maxValues)}`, () => kendo(LEAF, { ...FIELDS, maxValues })],
+    [`maxValues: ${String(maxValues)} in the constructor`, () => new KendoFilterAdapter({ maxValues } as never)],
   ]),
   ['resolveField() without a list', () => resolveField('f', undefined as never)],
   ['an adapter without a dialect', () => new KnexConditionAdapter({} as never)],
@@ -206,8 +229,84 @@ describe('what is thrown', () => {
     expect(run).toThrow(expect.objectContaining({ name: 'Error', constructor: Error }))
   })
 
+  it.each(FORGOTTEN_FIELD)('the error says that the field is missing: %s', (_name, run) => {
+    expect(run).toThrow(new Error('Field name must be a non-empty string'))
+  })
+
   it('the two sides have the same base, so a check on Error still works', () => {
     expect(new ConditionInputError('text')).toBeInstanceOf(Error)
     expect(String(new ConditionInputError('text'))).toBe('ConditionInputError: text')
+  })
+})
+
+describe('a long text in an error', () => {
+  const ANY_FIELD = { fields: '*' }
+  const REPEATED: Array<[what: string, run: (text: string) => unknown]> = [
+    ['from(): the field of a wrong value', (field) => from({ field, op: '$eq', value: {} })],
+    ['from(): a refused field', (text) => from({ ...ITEM, field: text.replace(/.$/, '*') })],
+    ['from(): a blank field', (text) => from({ ...ITEM, field: text.replaceAll('x', '\t') })],
+    ['from(): the field of an item that is a group too', (field) => from({ ...ITEM, field, $or: [] })],
+    ['from(): the operator', (op) => from({ ...ITEM, op: `$${op.slice(1)}` })],
+    ['from(): a text in place of a condition', (text) => from({ $and: [text] })],
+    ['from(): a bigint in place of a condition', (text) => from({ $and: [BigInt(text.replaceAll('x', '7'))] })],
+    ['resolveField()', (name) => resolveField(name, ['f'])],
+    ['Kendo: a field that is not in the list', (field) => kendo({ ...LEAF, field })],
+    ['Kendo: the field of a wrong value', (field) => kendo({ ...LEAF, field, value: {} }, ANY_FIELD)],
+    ['Kendo: the field of a wrong text', (field) => kendo({ field, operator: 'contains' }, ANY_FIELD)],
+    ['Kendo: the field of a text filter with NaN', (field) => kendo({ field, operator: 'contains', value: NaN }, ANY_FIELD)],
+    ['Kendo: the field of a wrong list', (field) => kendo({ field, operator: 'in' }, ANY_FIELD)],
+    ['Kendo: the field of a filter that is a group too', (field) => kendo({ ...LEAF, field, logic: 'and', filters: [] })],
+    ['Kendo: the field without an operator', (field) => kendo({ field })],
+    ['Kendo: the field of an unknown operator', (field) => kendo({ field, operator: 'near' })],
+    ['Kendo: the field of too many values', (field) => kendo({ field, operator: 'in', value: [1, 2] }, { ...ANY_FIELD, maxValues: 1 })],
+    ['Kendo: the operator', (operator) => kendo({ ...LEAF, operator })],
+    ['Kendo: the logic', (logic) => kendo({ logic, filters: [] })],
+    ['MikroORM: the field of a pattern for SQLite', (field) => forMikroOrm('sqlite', { field, op: '$like', value: '100\\%' })],
+    ['where(field).eq()', (field) => ConditionBuilder.create().where(field).eq(NaN)],
+    ['where(field, op, value): the field of a range', (field) => where(field, '$between', [1])],
+    ['where(field, op, value): the field of a flag', (field) => where(field, '$isnull', 'x')],
+    ['where(field, op, value): the field of an unknown operator', (field) => where(field, '$bogus', 1)],
+    ['where(field, op, value): the operator', (op) => where('f', op, 1)],
+    ['the object form: the field of an empty object', (field) => create({ [field]: {} })],
+    ['the object form: the field of an unknown key', (field) => create({ [field]: { bogus: 1 } })],
+    ['the object form: an unknown key', (key) => create({ f: { [key]: 1 } })],
+    ['the object form: the field of a forgotten value', (field) => create({ [field]: { $eq: undefined } })],
+    ['the object form: the field of an `op` that is no text', (field) => create({ [field]: { op: 1 } })],
+    ['the object form: the field of an `op` without a value', (field) => create({ [field]: { op: '$eq' } })],
+    ['the object form: the field of a key beside `op`', (field) => create({ [field]: { op: '$eq', value: 1, $ne: 2 } })],
+    ['the object form: a key beside `op`', (key) => create({ f: { op: '$eq', value: 1, [`$${key.slice(1)}`]: 2 } })],
+    ['create(): a text in place of an object', (text) => create(text)],
+  ]
+  const messageOf = (run: () => unknown): string => {
+    try {
+      run()
+    } catch (error) {
+      return (error as Error).message
+    }
+    return 'nothing was thrown'
+  }
+
+  it.each(REPEATED)('is cut after 1000 characters: %s', (_what, run) => {
+    const whole = messageOf(() => run('x'.repeat(1000)))
+    expect(whole).toMatch(/(^|[^'x$7*\t])('?)[x$7*\t]{1000}\2([^'x$7*\t…]|$)/)
+    expect(whole).not.toContain('characters)')
+    // The length stands behind the quotes, or behind the text where it has none
+    expect(messageOf(() => run('x'.repeat(1001)))).toMatch(/(^|[^'x$7*\t])('?)[x$7*\t]{1000}…\2 \(1001 characters\)/)
+    expect(messageOf(() => run('x'.repeat(100_000))).length).toBeLessThan(1500)
+  })
+
+  it('says how long it was', () => {
+    const long = 'x'.repeat(300_000)
+    const cut = 'x'.repeat(1000)
+    expect(messageOf(() => resolveField(long, ['f']))).toBe(`Field '${cut}…' (300000 characters) is not allowed`)
+    expect(messageOf(() => kendo({ ...LEAF, operator: long }))).toBe(`Unsupported Kendo operator: ${cut}… (300000 characters) (field 'f')`)
+    expect(messageOf(() => from({ field: long, op: '$gt', value: null }))).toBe(
+      `condition (field '${cut}…' (300000 characters)): $gt requires a comparable value (string|number|Date)`
+    )
+  })
+
+  it('but the place in a deep condition stays whole', () => {
+    const wrong = nested(40, (condition) => ({ $and: [condition] }), { ...ITEM, value: {} })
+    expect(messageOf(() => from(wrong))).toContain(`condition${'.$and[0]'.repeat(40)} (field 'f'): $eq requires`)
   })
 })

@@ -1,7 +1,56 @@
-import { expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
-import { escapeLikeValue } from '../src'
-import { toMssqlLikePattern } from '../src/utils'
+import { ConditionBuilder, escapeLikeValue } from '../src'
+import { completeLikePattern, toMssqlLikePattern } from '../src/utils'
+
+import { forKnex, forKysely, forMikroOrm } from './support/adapters'
+
+const CHARS = ['a', '%', '_', '[', ']', '\\', '^', '-']
+const TEXTS = CHARS.flatMap((a) => CHARS.flatMap((b) => CHARS.flatMap((c) => CHARS.map((d) => a + b + c + d))))
+
+describe('a pattern whose last backslash escapes nothing', () => {
+  it.each([
+    ['\\', '\\\\'],
+    ['%dir\\', '%dir\\\\'],
+    ['%dir\\\\\\', '%dir\\\\\\\\'],
+    ['50\\%\\', '50\\%\\\\'],
+    ['line\n\\', 'line\n\\\\'],
+  ])('%j becomes %j', (pattern, expected) => {
+    expect(completeLikePattern(pattern)).toBe(expected)
+  })
+
+  it.each(['', '%', '%50\\%%', '%50\\%', '%dir\\\\', '\\\\\\\\', 'dir\\\\%', 'line\\\n', '\\😀'])('the finished %j stays', (pattern) => {
+    expect(completeLikePattern(pattern)).toBe(pattern)
+  })
+
+  it('a text that escapeLikeValue wrote is always finished', () => {
+    for (const text of TEXTS) {
+      expect(completeLikePattern(escapeLikeValue(text))).toBe(escapeLikeValue(text))
+    }
+  })
+
+  it('toMssqlLikePattern reads it as the finished pattern', () => {
+    const read = (pattern: string): string => {
+      try {
+        return toMssqlLikePattern(pattern)
+      } catch (error) {
+        return (error as Error).message
+      }
+    }
+    for (const text of TEXTS) {
+      expect(read(text), text).toBe(read(completeLikePattern(text)))
+    }
+  })
+
+  it('the condition keeps it as it was written, also after a query was built from it', () => {
+    const condition = ConditionBuilder.create().where('name').like('%dir\\').build()
+    forKnex('postgres', condition)
+    forKysely('postgres', condition)
+    forMikroOrm('postgres', condition)
+    expect(condition).toEqual({ field: 'name', op: '$like', value: '%dir\\' })
+    expect(ConditionBuilder.from(condition).build()).toEqual(condition)
+  })
+})
 
 it.each([
   ['a\\_b', 'a[_]b'],
@@ -30,10 +79,8 @@ it.each(['[\\^b]%', '[\\_]%', '[\\]_]%', '%[\\%\\_]%', '[a]x[b\\_]', '[\\_', '[a
 )
 
 it('toMssqlLikePattern accepts every combination of special characters that escapeLikeValue wrote', () => {
-  const chars = ['a', '%', '_', '[', ']', '\\', '^', '-']
-  const texts = chars.flatMap((a) => chars.flatMap((b) => chars.flatMap((c) => chars.map((d) => a + b + c + d))))
   const literal = (text: string): string => text.replace(/[%_[]/g, '[$&]')
-  for (const text of texts) {
+  for (const text of TEXTS) {
     expect(toMssqlLikePattern(`%${escapeLikeValue(text)}%`)).toBe(`%${literal(text)}%`)
   }
 })

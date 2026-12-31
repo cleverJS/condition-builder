@@ -1,7 +1,17 @@
 import type { Expression, ExpressionBuilder, sql as kyselySql, SqlBool } from 'kysely'
 
 import { Condition, ConditionGroup, ConditionItem } from '../builder'
-import { isConditionGroup, ISqlAdapterOptions, likeOperator, mapFieldName, PATTERN_OPS, requireDialect, SqlDialect, validateAndPrune } from '../utils'
+import {
+  completeLikePattern,
+  isConditionGroup,
+  ISqlAdapterOptions,
+  likeOperator,
+  mapFieldName,
+  PATTERN_OPS,
+  requireDialect,
+  SqlDialect,
+  validateAndPrune,
+} from '../utils'
 
 import { IConditionSerializer, ISerializationOptions } from './interfaces/IConditionAdapter'
 
@@ -123,13 +133,14 @@ export class KyselyConditionAdapter implements IConditionSerializer<KyselyCondit
    * ILIKE is written for 'postgres'; the other dialects have no ILIKE, so LIKE
    * is used and case-insensitivity relies on the column collation (same as the
    * Knex adapter).
-   * In the SQL mode NO_BACKSLASH_ESCAPES, MySQL refuses the clause (error 1210), because
-   * the driver writes the backslash twice when it puts the values into the SQL text.
+   * In the SQL mode NO_BACKSLASH_ESCAPES, MySQL refuses the clause (error 1210) with a driver
+   * that does not know the mode, such as mysql2 before 3.25.0: it writes the backslash twice
+   * when it puts the values into the SQL text.
    */
   #buildPattern(field: string, op: string, value: string): KyselyBoolExpression {
     const { negated, like } = likeOperator(op, this.#dialect)
     const operator = sql.raw(`${negated ? 'not ' : ''}${like}`)
-    return sql<SqlBool>`${sql.ref(field)} ${operator} ${value} escape ${'\\'}`
+    return sql<SqlBool>`${sql.ref(field)} ${operator} ${completeLikePattern(value)} escape ${'\\'}`
   }
 
   #buildSpecialItem(eb: KyselyExpressionBuilder, field: string, op: string, value: unknown): KyselyBoolExpression {

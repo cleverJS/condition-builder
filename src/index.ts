@@ -31,7 +31,7 @@ export type { SimpleValue, SimpleValueArray, BasicValue, BetweenValue, Compariso
 
 // Adapter options
 export type { SqlDialect, ISqlAdapterOptions } from './utils/dialect'
-export type { ISerializationOptions, IDeserializationOptions, AllowedFields, FieldNameMapping } from './adapters'
+export type { ISerializationOptions, IDeserializationOptions, IDeserializationLimits, AllowedFields, FieldNameMapping } from './adapters'
 
 // Type system - operators
 export type {

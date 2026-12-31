@@ -1,4 +1,4 @@
-import { deepClone, NULL_OPS, validateFieldName, validateOperatorValue } from '../utils'
+import { deepClone, NULL_OPS, quote, validateFieldName, validateOperatorValue } from '../utils'
 
 import { ConditionBuilder } from './ConditionBuilder'
 import { BasicValue, ConditionItem, Operator, Range, SimpleValue, SimpleValueArray } from './interfaces/types'
@@ -80,7 +80,7 @@ export class FieldBuilder<TSchema = Record<string, any>> {
   }
 
   #createCondition(op: Operator, value?: unknown): ConditionBuilder<TSchema> {
-    const path = `condition (field '${this.#field}')`
+    const path = `condition (field ${quote(this.#field)})`
     // addCondition() makes the same checks on its own clone, but for data. So nothing may be left for it to refuse
     validateFieldName(this.#field, 'condition', Error)
     validateOperatorValue(op, value, path, Error)

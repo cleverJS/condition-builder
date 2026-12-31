@@ -2,9 +2,10 @@ import { Condition, ConditionGroup, ConditionItem } from '../builder/interfaces/
 
 import { ConditionInputError, ErrorClass } from './condition-input-error'
 import { ARRAY_OPS, BASIC_OPS, BETWEEN_OPS, COMPARISON_OPS, KNOWN_OPERATORS, NULL_OPS, PATTERN_OPS } from './operator-sets'
-import { isConditionGroup, isRangeValue, isSimpleValue } from './type-guards'
+import { isConditionGroup, isRangeValue, isSimpleValue, isUnusableValue } from './type-guards'
 
 export const MAX_NESTING_DEPTH = 50
+const MAX_REPEATED_TEXT = 1000
 
 export { ARRAY_OPS, BASIC_OPS, BETWEEN_OPS, COMPARISON_OPS, KNOWN_OPERATORS, NULL_OPS, PATTERN_OPS }
 
@@ -31,12 +32,13 @@ export function validateConditionItem(item: unknown, path = 'condition'): assert
 
   const { field, op } = item as { field?: unknown; op?: unknown }
   validateFieldName(field, path)
+  const at = `${path} (field ${quote(field)})`
   if (typeof op !== 'string' || !KNOWN_OPERATORS.has(op)) {
-    throw new ConditionInputError(`${path} (field '${field}'): unknown operator ${describe(op)}`)
+    throw new ConditionInputError(`${at}: unknown operator ${describe(op)}`)
   }
 
   const value = (item as { value?: unknown }).value
-  validateOperatorValue(op, value, `${path} (field '${field}')`)
+  validateOperatorValue(op, value, at)
 }
 
 /**
@@ -49,7 +51,7 @@ export function validateFieldName(field: unknown, path: string, errorClass: Erro
     throw new errorClass(`${path}: 'field' must be a non-empty string, got ${describe(field)}`)
   }
   if (field.startsWith('$') || /[*?]/.test(field) || field === '__proto__') {
-    throw new errorClass(`${path} (field '${field}'): a field name must not start with '$', contain '*' or '?', or be '__proto__'`)
+    throw new errorClass(`${path} (field ${quote(field)}): a field name must not start with '$', contain '*' or '?', or be '__proto__'`)
   }
 }
 
@@ -112,7 +114,7 @@ function validateGroup(group: ConditionGroup, path: string): void {
 function refuseItemWithGroup(condition: object, path: string): void {
   const { field, op } = condition as { field?: unknown; op?: unknown }
   if (isConditionGroup(condition) && (field ?? op ?? null) !== null) {
-    const at = typeof field === 'string' ? `${path} (field '${field}')` : path
+    const at = typeof field === 'string' ? `${path} (field ${quote(field)})` : path
     throw new ConditionInputError(`${at}: a condition item must not contain '$and' or '$or'`)
   }
 }
@@ -202,14 +204,26 @@ export function validateOperatorValue(op: string, value: unknown, path: string, 
     throw new errorClass(`${path}: value is required for operator ${op}`)
   }
 
-  for (const rule of VALUE_RULES) {
-    if (rule.ops.has(op)) {
-      if (!rule.valid(value)) {
-        throw new errorClass(`${path}: ${op} requires ${rule.requirement}`)
-      }
-      return
-    }
+  const rule = VALUE_RULES.find(({ ops }) => ops.has(op))
+  if (rule && !rule.valid(value)) {
+    throw new errorClass(`${path}: ${op} requires ${rule.requirement}`)
   }
+
+  const unusable = (Array.isArray(value) ? (value as unknown[]) : [value]).find(isUnusableValue)
+  if (unusable !== undefined) {
+    throw new errorClass(`${path}: ${op} requires finite numbers and valid dates, got ${String(unusable)}`)
+  }
+}
+
+/**
+ * A text that can come from a client, as an error repeats it. Repeated in full, one of a megabyte would fill the answer
+ * and the log. The quotes are written here, so that the length of a text that was cut stands behind them.
+ */
+export function quote(text: string, mark: "'" | '' = "'"): string {
+  if (text.length <= MAX_REPEATED_TEXT) {
+    return `${mark}${text}${mark}`
+  }
+  return `${mark}${text.slice(0, MAX_REPEATED_TEXT)}…${mark} (${text.length} characters)`
 }
 
 export function describe(value: unknown): string {
@@ -221,9 +235,9 @@ export function describe(value: unknown): string {
     case 'function':
       return 'a function'
     case 'string':
-      return `'${value}' (string)`
+      return `${quote(value)} (string)`
     default:
       // eslint-disable-next-line @typescript-eslint/no-base-to-string -- only primitives remain after the object/function branches
-      return `'${String(value)}' (${typeof value})`
+      return `${quote(String(value))} (${typeof value})`
   }
 }

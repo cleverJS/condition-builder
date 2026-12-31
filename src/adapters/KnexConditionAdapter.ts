@@ -1,7 +1,17 @@
 import type { Knex } from 'knex'
 
 import { Condition, ConditionGroup, ConditionItem } from '../builder'
-import { isConditionGroup, ISqlAdapterOptions, likeOperator, mapFieldName, PATTERN_OPS, requireDialect, SqlDialect, validateAndPrune } from '../utils'
+import {
+  completeLikePattern,
+  isConditionGroup,
+  ISqlAdapterOptions,
+  likeOperator,
+  mapFieldName,
+  PATTERN_OPS,
+  requireDialect,
+  SqlDialect,
+  validateAndPrune,
+} from '../utils'
 
 import { IConditionSerializer, ISerializationOptions } from './interfaces/IConditionAdapter'
 
@@ -159,13 +169,14 @@ export class KnexConditionAdapter implements IConditionSerializer<KnexConditionA
    * every dialect — SQLite and MSSQL have no default escape character.
    * ILIKE is native on PostgreSQL-family dialects; elsewhere LIKE is used and
    * case-insensitivity relies on the column collation (same as Knex's whereILike).
-   * In the SQL mode NO_BACKSLASH_ESCAPES, MySQL refuses the clause (error 1210), because
-   * the driver writes the backslash twice when it puts the values into the SQL text.
+   * In the SQL mode NO_BACKSLASH_ESCAPES, MySQL refuses the clause (error 1210) with a driver
+   * that does not know the mode, such as mysql2 before 3.25.0: it writes the backslash twice
+   * when it puts the values into the SQL text.
    */
   #applyPattern(qb: Knex.QueryBuilder, field: string, op: string, value: string, useOr: boolean): Knex.QueryBuilder {
     const { negated, like } = likeOperator(op, this.#dialect)
     const sqlText = `?? ${negated ? 'not ' : ''}${like} ? escape ?`
-    const bindings = [field, value, '\\']
+    const bindings = [field, completeLikePattern(value), '\\']
     return useOr ? qb.orWhereRaw(sqlText, bindings) : qb.whereRaw(sqlText, bindings)
   }
 
