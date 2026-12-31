@@ -41,12 +41,36 @@ export interface IDeserializationLimits {
   maxValues?: number
 }
 
+/** What a field holds, and so what a value of the client is read as. */
+export type FieldType = 'text' | 'number' | 'boolean' | 'date'
+
+/**
+ * The type of a field, under the name that the condition gets: `id` for `{ EntryId: 'id' }`.
+ *
+ * @example
+ * { id: 'number', price: 'number', paid: 'boolean', createdAt: 'date' }
+ */
+export type FieldTypes = Readonly<Record<string, FieldType>>
+
 /**
  * Options for deserialization
  */
 export interface IDeserializationOptions extends IDeserializationLimits {
   /** The names that this client may filter by. A filter with any other field throws. */
   fields: AllowedFields
+  /**
+   * What the column of a field really holds. A value of the client that does not fit the type throws.
+   * - `'number'` and `'boolean'` put a number or a boolean into the condition, also for a text such as `'15'` or `'true'`.
+   * - `'date'` only checks the value and leaves it as it is.
+   * - `'text'` makes a number and a boolean of the client a text: `true` becomes `'true'`.
+   *
+   * Without a type they become text too, but `true` becomes `'1'` and `false` becomes `'0'`. The database converts the text
+   * to the type of the column.
+   *
+   * Never give `'number'` or `'boolean'` to a column of text. That takes the protection away from this field: on some
+   * databases the query then fails because of rows that the caller may not see, and so tells the caller about them.
+   */
+  types?: FieldTypes
 }
 
 export interface IConditionSerializer<TOutput> {

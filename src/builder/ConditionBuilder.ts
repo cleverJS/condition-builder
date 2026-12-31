@@ -228,7 +228,8 @@ export class ConditionBuilder<TSchema = Record<string, any>> {
     // Comes first, because it refuses a forgotten field, and the errors below repeat the field
     const fieldBuilder = new FieldBuilder<TSchema>(this, field)
     if (typeof op !== 'string' || !KNOWN_OPERATORS.has(normalizeOperator(op))) {
-      throw new Error(`Unknown operator: ${quote(String(op), '')} (field ${quote(field)})`)
+      // An object from JSON can have no text: String({ toString: 1 }) throws
+      throw new Error(`Unknown operator: ${Object(op) === op ? describe(op) : quote(String(op), '')} (field ${quote(field)})`)
     }
     const canonical = normalizeOperator(op)
     if (BETWEEN_OPS.has(canonical)) {

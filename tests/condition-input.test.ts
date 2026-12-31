@@ -474,7 +474,8 @@ describe('a missing condition is not an empty one, which selects every row', () 
     ['undefined', [undefined]],
     ['null', [null, 1]],
     ['5', [5, 1]],
-    ['$eq', [['$eq'], 1]],
+    ['an array', [['$eq'], 1]],
+    ['an object', [{ toString: 1 }, 1]],
   ])('a forgotten operator does not lose the condition: %s in (field, %j)', (shown, rest) => {
     const refusal = new Error(`Unknown operator: ${shown} (field 'f')`)
     const where = (builder: ConditionBuilder): unknown => (builder.where as (...given: unknown[]) => unknown).call(builder, 'f', ...rest)
@@ -880,12 +881,12 @@ describe('Kendo input', () => {
   })
 
   describe.each([null, undefined])('a member that is %s counts as absent', (absent) => {
-    it.each<[string, unknown, Condition]>([
-      ['field and operator of a group', { logic: 'or', filters: [leaf, ...hidden], field: absent, operator: absent }, { $or: [ITEM, OTHER] }],
-      ['filters of a filter', { ...leaf, filters: absent }, ITEM],
-      ['logic and filters of a filter', { ...leaf, logic: absent, filters: absent }, ITEM],
-    ])('%s', (_name, filter, expected) => {
-      expect(read(filter).build()).toEqual(expected)
+    it.each<[string, object, unknown]>([
+      ['field and operator of a group', { field: absent, operator: absent }, { logic: 'or', filters: [leaf, ...hidden] }],
+      ['filters of a filter', { filters: absent }, leaf],
+      ['logic and filters of a filter', { logic: absent, filters: absent }, leaf],
+    ])('%s', (_name, members, filter) => {
+      expect(read({ ...(filter as object), ...members }).build()).toEqual(read(filter).build())
     })
   })
 })

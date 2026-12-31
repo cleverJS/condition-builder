@@ -24,7 +24,7 @@ describe('Field Name Mapping', () => {
         created_at: 'createdAt',
       }
 
-      const result = adapter.deserialize(kendoFilter, { fields: fieldMapping }).build()
+      const result = adapter.deserialize(kendoFilter, { fields: fieldMapping, types: { userId: 'number' } }).build()
 
       expect(result).toEqual({
         $and: [
@@ -96,7 +96,7 @@ describe('Field Name Mapping', () => {
         // status is not mapped
       }
 
-      const result = adapter.deserialize(kendoFilter, { fields: ['status', fieldMapping] }).build()
+      const result = adapter.deserialize(kendoFilter, { fields: ['status', fieldMapping], types: { userId: 'number' } }).build()
 
       expect(result).toEqual({
         $and: [
@@ -131,7 +131,7 @@ describe('Field Name Mapping', () => {
         emailAddress: 'email_address',
       }
 
-      const condition = kendoAdapter.deserialize(kendoFilter, { fields: deserializeMapping }).build()
+      const condition = kendoAdapter.deserialize(kendoFilter, { fields: deserializeMapping, types: { userId: 'number' } }).build()
 
       // Verify internal representation uses camelCase
       expect(condition).toEqual({

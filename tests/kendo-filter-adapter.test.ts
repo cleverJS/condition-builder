@@ -14,6 +14,10 @@ import {
 } from '../src/adapters'
 
 const ANY: IDeserializationOptions = { fields: '*' }
+const ANY_TYPED: IDeserializationOptions = {
+  fields: '*',
+  types: { age: 'number', price: 'number', isActive: 'boolean', premium: 'boolean', onSale: 'boolean', inStock: 'boolean' },
+}
 
 describe('KendoFilterAdapter', () => {
   const adapter = new KendoFilterAdapter()
@@ -28,11 +32,14 @@ describe('KendoFilterAdapter', () => {
       ['eq', null, { field, op: '$isnull' }],
       ['neq', 'x', { field, op: '$ne', value: 'x' }],
       ['neq', null, { field, op: '$notnull' }],
-      ['gt', 1, { field, op: '$gt', value: 1 }],
-      ['gte', 1, { field, op: '$gte', value: 1 }],
-      ['lt', 1, { field, op: '$lt', value: 1 }],
-      ['lte', 1, { field, op: '$lte', value: 1 }],
-      ['in', ['x', 1], { field, op: '$in', value: ['x', 1] }],
+      ['eq', 1.5, { field, op: '$eq', value: '1.5' }],
+      ['eq', true, { field, op: '$eq', value: '1' }],
+      ['neq', false, { field, op: '$ne', value: '0' }],
+      ['gt', 1, { field, op: '$gt', value: '1' }],
+      ['gte', 1, { field, op: '$gte', value: '1' }],
+      ['lt', 1, { field, op: '$lt', value: '1' }],
+      ['lte', 1, { field, op: '$lte', value: '1' }],
+      ['in', ['x', 1], { field, op: '$in', value: ['x', '1'] }],
       ['contains', text, { field, op: '$ilike', value: `%${escaped}%` }],
       ['doesnotcontain', text, { field, op: '$notilike', value: `%${escaped}%` }],
       ['startswith', text, { field, op: '$ilike', value: `${escaped}%` }],
@@ -86,7 +93,7 @@ describe('KendoFilterAdapter', () => {
         ],
       }
 
-      const result = adapter.deserialize(kendoFilter, ANY).build()
+      const result = adapter.deserialize(kendoFilter, ANY_TYPED).build()
 
       expect(result).toEqual({
         $and: [
@@ -130,7 +137,7 @@ describe('KendoFilterAdapter', () => {
         ],
       }
 
-      const result = adapter.deserialize(kendoFilter, ANY).build()
+      const result = adapter.deserialize(kendoFilter, ANY_TYPED).build()
 
       expect(result).toEqual({
         $and: [
@@ -166,7 +173,7 @@ describe('KendoFilterAdapter', () => {
         ],
       }
 
-      const result = adapter.deserialize(kendoFilter, ANY).build()
+      const result = adapter.deserialize(kendoFilter, ANY_TYPED).build()
 
       expect(result).toEqual({
         $and: [
@@ -225,7 +232,7 @@ describe('KendoFilterAdapter', () => {
         ],
       }
 
-      const result = adapter.deserialize(kendoFilter, ANY).build()
+      const result = adapter.deserialize(kendoFilter, ANY_TYPED).build()
 
       expect(result).toEqual({
         $and: [
@@ -401,7 +408,7 @@ describe('KendoFilterAdapter', () => {
     describe.each(FORMS)('$form', ({ fields, accepted, refused }) => {
       it('gives the names for the condition', () => {
         const filter = and(...accepted.map(([sent]) => leaf(sent)), or(...accepted.map(([sent]) => leaf(sent))))
-        const items = accepted.map(([, field]) => ({ field, op: '$eq', value: 1 }))
+        const items = accepted.map(([, field]) => ({ field, op: '$eq', value: '1' }))
         expect(adapter.deserialize(filter, { fields }).build()).toEqual({ $and: items.length > 0 ? [...items, { $or: items }] : [] })
       })
 
@@ -716,7 +723,7 @@ describe('KendoFilterAdapter', () => {
         ],
       }
 
-      const builder = adapter.deserialize(kendoFilter, ANY)
+      const builder = adapter.deserialize(kendoFilter, ANY_TYPED)
       builder.where('deletedAt').isNull()
       builder.orGroup((g) => {
         g.where('featured').eq(true)
@@ -749,7 +756,7 @@ describe('KendoFilterAdapter', () => {
       registry.register(AdapterType.KENDO, undefined, new KendoFilterAdapter())
 
       const deserializer = registry.getDeserializer(AdapterType.KENDO)
-      const builder = deserializer.deserialize(kendoFilter, { fields: { Applicable: 'applicable' } })
+      const builder = deserializer.deserialize(kendoFilter, { fields: { Applicable: 'applicable' }, types: { applicable: 'number' } })
       const condition = builder.build()
 
       expect(condition).toEqual({ field: 'applicable', op: '$eq', value: 0 })

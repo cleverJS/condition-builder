@@ -1,5 +1,5 @@
 import { Condition, ConditionBuilder, ConditionGroup } from '../builder'
-import { SimpleValue } from '../builder/interfaces/types'
+import { SimpleValue, SimpleValueArray } from '../builder/interfaces/types'
 import {
   ConditionInputError,
   describe,
@@ -8,11 +8,13 @@ import {
   isUnusableValue,
   MAX_NESTING_DEPTH,
   quote,
+  readClientValue,
   requireLevel,
   validateCondition,
+  writeNumber,
 } from '../utils'
 
-import { IConditionDeserializer, IDeserializationLimits, IDeserializationOptions } from './interfaces/IConditionAdapter'
+import { FieldType, IConditionDeserializer, IDeserializationLimits, IDeserializationOptions } from './interfaces/IConditionAdapter'
 
 // SQL Server takes the fewest parameters of the four databases: 2098 in a query. Through Knex and Kysely a text filter
 // sends two. SQLite refuses a group of about 1000 tests with "Expression tree is too large", but takes a long list.
@@ -82,11 +84,15 @@ export type KendoOperator =
   | 'isnotnullorempty' // Is not null or empty
   | 'in' // In array
 
-type KendoConverter = (field: string, value: unknown) => Condition
+/** Gives a value of the client the type of its field. */
+type ReadValue = (value: unknown) => unknown
+
+type KendoConverter = (field: string, value: unknown, read: ReadValue) => Condition
 
 /** One reading of a filter. `valuesLeft` counts down. */
 interface IReading {
   nameOf: (clientName: string) => string
+  typeOf: (clientName: string) => FieldType | undefined
   maxDepth: number
   maxValues: number
   valuesLeft: number
@@ -101,23 +107,47 @@ function escapedText(operator: KendoOperator, field: string, value: unknown): st
     throw new ConditionInputError(`Kendo '${operator}' filter for field ${quote(field)} requires a finite number, got ${String(value)}`)
   }
   // eslint-disable-next-line @typescript-eslint/no-base-to-string -- the first check leaves no object
-  return escapeLikeValue(String(value))
+  return escapeLikeValue(typeof value === 'number' ? writeNumber(value) : String(value))
+}
+
+/** They compare with a text, also `isempty` and its kin. MySQL and SQL Server read the empty text as 0 for a column of numbers. */
+const TEXT_OPERATORS: ReadonlySet<string> = new Set<KendoOperator>([
+  'contains',
+  'doesnotcontain',
+  'startswith',
+  'doesnotstartwith',
+  'endswith',
+  'doesnotendwith',
+  'isempty',
+  'isnotempty',
+  'isnullorempty',
+  'isnotnullorempty',
+])
+
+function valueReader(operator: string, field: string, type: FieldType | undefined): ReadValue {
+  const place = `Kendo '${operator}' filter for field ${quote(field)}`
+  if (type !== undefined && type !== 'text' && TEXT_OPERATORS.has(operator)) {
+    throw new ConditionInputError(`${place} is for text, and the field has the type '${type}'`)
+  }
+  // `gt` and its kin take no boolean. As the text '1' it would get past the check of the condition
+  const takesBoolean = operator === 'eq' || operator === 'neq'
+  return (value) => (typeof value === 'boolean' && !takesBoolean ? value : readClientValue(type, value, place))
 }
 
 const KENDO_CONVERTERS: Record<string, KendoConverter> = {
-  eq: (field, value) => (value === null ? { field, op: '$isnull' } : { field, op: '$eq', value: value as SimpleValue }),
-  neq: (field, value) => (value === null ? { field, op: '$notnull' } : { field, op: '$ne', value: value as SimpleValue }),
-  gt: (field, value) => ({ field, op: '$gt', value: value as SimpleValue }),
-  gte: (field, value) => ({ field, op: '$gte', value: value as SimpleValue }),
-  lt: (field, value) => ({ field, op: '$lt', value: value as SimpleValue }),
-  lte: (field, value) => ({ field, op: '$lte', value: value as SimpleValue }),
-  in: (field, value) => {
+  eq: (field, value, read) => (value === null ? { field, op: '$isnull' } : { field, op: '$eq', value: read(value) as SimpleValue }),
+  neq: (field, value, read) => (value === null ? { field, op: '$notnull' } : { field, op: '$ne', value: read(value) as SimpleValue }),
+  gt: (field, value, read) => ({ field, op: '$gt', value: read(value) as SimpleValue }),
+  gte: (field, value, read) => ({ field, op: '$gte', value: read(value) as SimpleValue }),
+  lt: (field, value, read) => ({ field, op: '$lt', value: read(value) as SimpleValue }),
+  lte: (field, value, read) => ({ field, op: '$lte', value: read(value) as SimpleValue }),
+  in: (field, value, read) => {
     // Client-controlled input: validate here so garbage fails with a clear
     // message instead of producing a malformed condition
     if (!Array.isArray(value) || !value.every((v) => typeof v === 'string' || typeof v === 'number')) {
       throw new ConditionInputError(`Kendo 'in' filter for field ${quote(field)} requires an array of strings or numbers`)
     }
-    return { field, op: '$in', value }
+    return { field, op: '$in', value: value.map(read) as SimpleValueArray }
   },
   // Negated pattern operators use $notilike so that an operator and its
   // negation stay case-insensitive symmetrically
@@ -194,12 +224,13 @@ export class KendoFilterAdapter implements IConditionDeserializer<KendoFilter> {
   /**
    * Convert Kendo filter to ConditionBuilder
    * @param filter - The Kendo filter to deserialize
-   * @param options - The fields that the client may send, and the limits for its filter
+   * @param options - The fields that the client may send, their types, and the limits for its filter
    */
   public deserialize(filter: KendoFilter, options: IDeserializationOptions): ConditionBuilder {
-    const resolve = fieldResolver(options)
+    const { nameOf: resolve, typeOf } = fieldResolver(options)
     const { maxDepth, maxValues } = readLimits(options, this.#limits)
-    const read = (nameOf: IReading['nameOf']): Condition => this.#convert(filter, { nameOf, maxDepth, maxValues, valuesLeft: maxValues }, maxDepth)
+    const read = (nameOf: IReading['nameOf']): Condition =>
+      this.#convert(filter, { nameOf, typeOf, maxDepth, maxValues, valuesLeft: maxValues }, maxDepth)
 
     // An error of this check names the field as the client sent it. After the renaming it would show an internal name
     validateCondition(read((clientName) => clientName))
@@ -254,7 +285,8 @@ export class KendoFilterAdapter implements IConditionDeserializer<KendoFilter> {
       throw new ConditionInputError(`Unsupported Kendo operator: ${quote(filter.operator, '')} (field ${quote(filter.field)})`)
     }
 
-    const condition = KENDO_CONVERTERS[operator](reading.nameOf(filter.field), filter.value)
+    const read = valueReader(operator, filter.field, reading.typeOf(filter.field))
+    const condition = KENDO_CONVERTERS[operator](reading.nameOf(filter.field), filter.value, read)
     reading.valuesLeft -= countValues(condition)
     if (reading.valuesLeft < 0) {
       throw new ConditionInputError(

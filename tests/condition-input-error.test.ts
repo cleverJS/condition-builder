@@ -7,11 +7,13 @@ import {
   ConditionBuilder,
   ConditionInputError,
   ConditionItem,
+  IDeserializationOptions,
   KendoFilter,
   KendoFilterAdapter,
   KnexConditionAdapter,
   pruneEmptyGroups,
   resolveField,
+  resolveValue,
   validateCondition,
   validateConditionItem,
 } from '../src'
@@ -21,6 +23,7 @@ import { forKnex, forKysely, forMikroOrm } from './support/adapters'
 const ITEM: Condition = { field: 'f', op: '$eq', value: 1 }
 const LEAF: KendoFilter = { field: 'f', operator: 'eq', value: 1 }
 const FIELDS = { fields: ['f'] }
+const TYPED: IDeserializationOptions = { fields: ['f'], types: { f: 'number' } }
 
 const create = (...args: unknown[]): unknown => (ConditionBuilder.create as (...given: unknown[]) => unknown)(...args)
 const where = (...args: unknown[]): unknown =>
@@ -87,6 +90,13 @@ const READS_DATA: Case[] = [
   ['the applier of Kysely', () => changedLater((condition) => forKysely('postgres', condition))],
   ['resolveField(): a name that is not in the list', () => resolveField('g', ['f'])],
   ['resolveField(): no name', () => resolveField(undefined as never, ['f'])],
+  ['resolveValue(): a name that is not in the list', () => resolveValue('g', 1, FIELDS)],
+  ['resolveValue(): a value of another type', () => resolveValue('f', 'x', TYPED)],
+  ['resolveValue(): an object', () => resolveValue('f', { $eq: 1 }, FIELDS)],
+  ['Kendo: a value of another type', () => kendo({ ...LEAF, value: 'x' }, TYPED)],
+  ['Kendo: a value of another type in a list', () => kendo({ ...LEAF, operator: 'in', value: [1, 'x'] }, TYPED)],
+  ['Kendo: a text operator for a number', () => kendo({ ...LEAF, operator: 'contains' }, TYPED)],
+  ['Kendo: a boolean for an operator that takes none', () => kendo({ ...LEAF, operator: 'gt', value: true })],
   ['Kendo: a name that is not in the list', () => kendo({ ...LEAF, field: 'g' })],
   ['Kendo: a refused name', () => kendo({ ...LEAF, field: 'f??' }, { fields: '*' })],
   ['Kendo: no filter', () => kendo(null)],
@@ -174,6 +184,7 @@ const WRITTEN_IN_CODE: Case[] = [
   ['where(field, op, value): no value', () => where('f', '$eq', undefined)],
   ['where(field, op, value): an unknown operator', () => where('f', '$bogus', 1)],
   ['where(field, op, value): a forgotten operator', () => where('f', undefined, 1)],
+  ['where(field, op, value): an operator that has no text', () => where('f', { toString: 1 }, 1)],
   ['where(field, op, value): no range', () => where('f', '$between', [1])],
   ['where(field, op, value): no boolean', () => where('f', '$isnull', 'x')],
   ['where(field, op, value): a value that cannot be cloned', () => where('f', '$in', PROXY)],
@@ -202,6 +213,11 @@ const WRITTEN_IN_CODE: Case[] = [
   ['fields with a refused name', () => kendo(LEAF, { fields: { f: 'users.*' } })],
   ['fields with an empty name', () => kendo(LEAF, { fields: [''] })],
   ['fields with two targets for one name', () => kendo(LEAF, { fields: ['f', { f: 'g' }] })],
+  ['types that are no map', () => kendo(LEAF, { ...FIELDS, types: ['f'] })],
+  ['types with a word that is no type', () => kendo(LEAF, { ...FIELDS, types: { f: 'int' } })],
+  ['types with a name that fields does not hold', () => kendo(LEAF, { ...FIELDS, types: { g: 'number' } })],
+  ['types with the name of the client', () => kendo(LEAF, { fields: { f: 'g' }, types: { f: 'number' } })],
+  ["types with the name of the client beside '*'", () => kendo(LEAF, { fields: ['*', { f: 'g' }], types: { f: 'number' } })],
   ...[0, 51, -1, 1.5, NaN, '5', null].flatMap((maxDepth): Case[] => [
     [`maxDepth: ${String(maxDepth)}`, () => kendo(LEAF, { ...FIELDS, maxDepth })],
     [`maxDepth: ${String(maxDepth)} in the constructor`, () => new KendoFilterAdapter({ maxDepth } as never)],
@@ -211,6 +227,8 @@ const WRITTEN_IN_CODE: Case[] = [
     [`maxValues: ${String(maxValues)} in the constructor`, () => new KendoFilterAdapter({ maxValues } as never)],
   ]),
   ['resolveField() without a list', () => resolveField('f', undefined as never)],
+  ['resolveValue() without options', () => resolveValue('f', 1, undefined as never)],
+  ['resolveValue(): types with a word that is no type', () => resolveValue('f', 1, { ...FIELDS, types: { f: 'int' as never } })],
   ['an adapter without a dialect', () => new KnexConditionAdapter({} as never)],
   ['a dialect that is not the one of the query', () => forKnex('postgres', ITEM)(knex({ client: 'mysql2' })('t'))],
   ['an adapter that is not registered', () => new ConditionAdapterRegistry().getSerializer('knex')],
@@ -250,6 +268,15 @@ describe('a long text in an error', () => {
     ['from(): a text in place of a condition', (text) => from({ $and: [text] })],
     ['from(): a bigint in place of a condition', (text) => from({ $and: [BigInt(text.replaceAll('x', '7'))] })],
     ['resolveField()', (name) => resolveField(name, ['f'])],
+    ['resolveValue(): the field', (field) => resolveValue(field, 'y', { fields: [field], types: { [field]: 'number' } })],
+    ['resolveValue(): the value', (value) => resolveValue('f', value, TYPED)],
+    ['resolveValue(): the field of an object', (field) => resolveValue(field, {}, ANY_FIELD as IDeserializationOptions)],
+    ['Kendo: the field of a value of another type', (field) => kendo({ ...LEAF, field, value: 'y' }, { fields: '*', types: { [field]: 'number' } })],
+    ['Kendo: a value of another type', (value) => kendo({ ...LEAF, value }, TYPED)],
+    [
+      'Kendo: the field of a text operator for a number',
+      (field) => kendo({ field, operator: 'isempty' }, { fields: '*', types: { [field]: 'number' } }),
+    ],
     ['Kendo: a field that is not in the list', (field) => kendo({ ...LEAF, field })],
     ['Kendo: the field of a wrong value', (field) => kendo({ ...LEAF, field, value: {} }, ANY_FIELD)],
     ['Kendo: the field of a wrong text', (field) => kendo({ field, operator: 'contains' }, ANY_FIELD)],
