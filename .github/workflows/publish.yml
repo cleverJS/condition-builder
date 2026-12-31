@@ -32,10 +32,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Verify tag matches package version
-        if: github.event_name == 'release'
+        # The same condition as the step that publishes, so that nothing is published without this check
+        if: inputs.dry_run != true
         shell: bash
         run: |
           TAG="${GITHUB_REF_NAME}"
+          # A manual start can come from a branch, and a branch can have the name of a version
+          if [ "$GITHUB_REF_TYPE" != "tag" ]; then
+            echo "❌ Only a tag can be published, and '$TAG' is a $GITHUB_REF_TYPE. Start from the tag, or with dry_run." >&2
+            exit 1
+          fi
           # Strip 'v' prefix if present (e.g., v1.0.0 -> 1.0.0)
           # Both formats are supported: v1.0.0 or 1.0.0
           if [[ "$TAG" =~ ^v?([0-9]+\.[0-9]+\.[0-9]+(-.+)?)$ ]]; then
@@ -57,7 +63,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-          cache: 'pnpm'
           registry-url: https://npm.pkg.github.com/
       - name: Download build artifacts
         uses: actions/download-artifact@v4
@@ -73,8 +78,6 @@ jobs:
             fi
           done
           echo "✅ Build artifacts verified"
-      - name: Install dependencies (immutable)
-        run: pnpm install --frozen-lockfile --prod
       - name: Determine npm tag
         id: npm-tag
         run: |

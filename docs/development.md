@@ -161,6 +161,6 @@ A push publishes nothing. A published GitHub Release starts the workflow `Releas
 
 A version with a suffix, such as `3.1.0-rc.1`, is published under the npm tag `next`. Every other version becomes `latest`.
 
-To see what would be published, start the workflow by hand with `dry_run`. **Started by hand without `dry_run`, the workflow publishes,** and it does not compare a tag then.
+To see what would be published, start the workflow by hand with `dry_run`. **Started by hand without `dry_run`, the workflow publishes,** but only from a tag that equals the version. From a branch it stops.
 
-A fix for an older major version comes from a branch of its own, and its version has no suffix. So it would become `latest` and replace the newest version for everybody who installs without a version. Change the npm tag in the workflow of that branch first.
+A fix for an older major version comes from a branch of its own, and its version has no suffix. So it would become `latest` and replace the newest version for everybody who installs without a version. A branch from an old tag also has the old workflow, which publishes without a check of the tag when it is started by hand. So take `publish.yml` and `test.yml` from `main` first, and change the npm tag in the workflow of that branch.

@@ -36,6 +36,8 @@ The steps of a release are in `docs/development.md`, "Release".
   dependencies are the newest ones, so a green run in the repository says nothing about the lowest.
 - MikroORM brings a `mysql2` of its own, below the range. So a service with MikroORM on MySQL must override it, and
   the upgrade page says how. Try an install with npm and with pnpm when the range of `mysql2` moves.
+- The repository overrides `mysql2` for itself too, in `pnpm-workspace.yaml`. `$mysql2` there means the version of the
+  dev dependency in `package.json`, so raise it only in `package.json`.
 - `engines` asks for Node.js 22.17, because MikroORM 7 does. The Kysely adapter also loads an ES module with
   `require()`, which needs 22.12. A second CI job runs on exactly 22.17.0, so do not use an API that is newer.
 - The library uses `Intl.NumberFormat`, in `utils/client-value.ts`. Every official build of Node.js has it.
@@ -75,4 +77,6 @@ The steps of a release are in `docs/development.md`, "Release".
   before a publish. It has the three database servers as services, and it fails when a test was skipped. Its second
   job runs the SQLite tests, the build and `check:package` on the oldest Node.js.
 - `publish.yml` starts from a published GitHub Release, or by hand. A version with a suffix gets the npm tag `next`,
-  every other one `latest`. A push publishes nothing.
+  every other one `latest`. A push publishes nothing. Every start that publishes needs a tag that equals the version.
+- **The job that publishes installs none of the dependencies and restores no cache.** It holds the right to publish,
+  and their code must not run beside that right. It sets up pnpm and takes the finished `dist/` from the job `test`.
