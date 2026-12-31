@@ -84,8 +84,8 @@ function validateNode(condition: unknown, path: string): void {
     throw new ConditionInputError(`${path}: a condition must be an object, got ${describe(condition)}`)
   }
 
-  if (isConditionGroup(condition as Condition)) {
-    validateGroup(condition as ConditionGroup, path)
+  if (isConditionGroup(condition)) {
+    validateGroup(condition, path)
   } else {
     validateConditionItem(condition, path)
   }
@@ -108,7 +108,7 @@ function validateGroup(group: ConditionGroup, path: string): void {
 /** Code that checks only `field` would not see the group in the same object, and the group would run. */
 function refuseItemWithGroup(condition: object, path: string): void {
   const { field, op } = condition as { field?: unknown; op?: unknown }
-  if (isConditionGroup(condition as Condition) && (field ?? op ?? null) !== null) {
+  if (isConditionGroup(condition) && (field ?? op ?? null) !== null) {
     const at = typeof field === 'string' ? `${path} (field '${field}')` : path
     throw new ConditionInputError(`${at}: a condition item must not contain '$and' or '$or'`)
   }

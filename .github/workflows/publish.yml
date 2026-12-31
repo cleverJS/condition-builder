@@ -28,25 +28,9 @@ jobs:
     permissions:
       packages: write
       contents: read
-      id-token: write  # Required for provenance
+      id-token: write # Required for provenance
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10
-          run_install: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: 'pnpm'
-          registry-url: https://npm.pkg.github.com/
-      - name: Download build artifacts
-        uses: actions/download-artifact@v4
-        with:
-          name: dist
-          path: dist/
-      - name: Install dependencies (immutable)
-        run: pnpm install --frozen-lockfile --prod
       - name: Verify tag matches package version
         if: github.event_name == 'release'
         shell: bash
@@ -69,11 +53,44 @@ jobs:
             exit 1
           fi
           echo "✅ Version verification passed"
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: 'pnpm'
+          registry-url: https://npm.pkg.github.com/
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - name: Verify build artifacts
+        run: |
+          for file in dist/index.js dist/types/index.d.ts; do
+            if [ ! -f "$file" ]; then
+              echo "❌ Build artifact missing: $file" >&2
+              exit 1
+            fi
+          done
+          echo "✅ Build artifacts verified"
+      - name: Install dependencies (immutable)
+        run: pnpm install --frozen-lockfile --prod
+      - name: Determine npm tag
+        id: npm-tag
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          if [[ "$VERSION" == *-* ]]; then
+            echo "tag=next" >> "$GITHUB_OUTPUT"
+            echo "📌 Pre-release version detected, using 'next' tag"
+          else
+            echo "tag=latest" >> "$GITHUB_OUTPUT"
+            echo "📌 Stable version detected, using 'latest' tag"
+          fi
       - name: Dry run publish
         if: inputs.dry_run == true
         run: |
           echo "🔍 Dry run mode - skipping actual publish"
-          pnpm publish --dry-run --no-git-checks --ignore-scripts
+          pnpm publish --dry-run --tag=${{ steps.npm-tag.outputs.tag }} --no-git-checks --ignore-scripts
         env:
           NODE_ENV: production
       - name: Publish to GitHub Packages
@@ -83,4 +100,4 @@ jobs:
           NODE_ENV: production
         run: |
           echo "📦 Publishing to GitHub Packages..."
-          pnpm publish --tag=latest --access public --no-git-checks --provenance --ignore-scripts
+          pnpm publish --tag=${{ steps.npm-tag.outputs.tag }} --access public --no-git-checks --provenance --ignore-scripts

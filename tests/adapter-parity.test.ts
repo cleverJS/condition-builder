@@ -127,21 +127,17 @@ interface ICase {
 const isBooleanOrDate = (value: unknown): boolean => typeof value === 'boolean' || value instanceof Date
 
 const CASES: ICase[] = [
-  ...ITEMS.map(
-    ([name, condition]): ICase => ({
-      name,
-      build: () => condition,
-      matches: (row, dialect) => selects(row, condition, dialect),
-      bindsBooleanOrDate: 'value' in condition && [condition.value].flat().some(isBooleanOrDate),
-    })
-  ),
-  ...KENDO.map(
-    ([operator, field, value, matches]): ICase => ({
-      name: `Kendo ${operator} ${JSON.stringify(value) ?? ''}`.trim(),
-      build: () => new KendoFilterAdapter().deserialize({ field, operator, value }, { fields: [field] }).build(),
-      matches: (row) => matches(row[field]),
-    })
-  ),
+  ...ITEMS.map(([name, condition]): ICase => ({
+    name,
+    build: () => condition,
+    matches: (row, dialect) => selects(row, condition, dialect),
+    bindsBooleanOrDate: 'value' in condition && [condition.value].flat().some(isBooleanOrDate),
+  })),
+  ...KENDO.map(([operator, field, value, matches]): ICase => ({
+    name: `Kendo ${operator} ${JSON.stringify(value) ?? ''}`.trim(),
+    build: () => new KendoFilterAdapter().deserialize({ field, operator, value }, { fields: [field] }).build(),
+    matches: (row) => matches(row[field]),
+  })),
   {
     name: 'where() after from({ $or }) narrows the filter',
     build: () =>

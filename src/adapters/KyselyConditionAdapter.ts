@@ -62,7 +62,7 @@ export class KyselyConditionAdapter implements IConditionSerializer<KyselyCondit
 
   public serialize(condition: Condition, options?: ISerializationOptions): KyselyConditionApplier {
     validateAndPrune(condition)
-    return (<QB>(qb: QB): QB => {
+    return <QB>(qb: QB): QB => {
       const checked = validateAndPrune(condition)
       if (!checked) {
         return qb
@@ -70,7 +70,7 @@ export class KyselyConditionAdapter implements IConditionSerializer<KyselyCondit
       const whereCapable = qb as unknown as { where: (factory: (eb: KyselyExpressionBuilder) => KyselyBoolExpression) => unknown }
       const applied = whereCapable.where((eb) => this.#buildExpression(eb, checked, options))
       return applied as QB
-    }) as KyselyConditionApplier
+    }
   }
 
   #buildExpression(eb: KyselyExpressionBuilder, condition: Condition, options?: ISerializationOptions): KyselyBoolExpression {

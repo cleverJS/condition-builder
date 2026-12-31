@@ -15,8 +15,8 @@
       "tsx": false
     },
     "transform": {
-      "decoratorMetadata": true,
-      "legacyDecorator": true
+      "decoratorMetadata": false,
+      "legacyDecorator": false
     },
     "target": "es2022"
   },

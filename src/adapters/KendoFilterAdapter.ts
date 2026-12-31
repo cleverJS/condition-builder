@@ -112,20 +112,18 @@ const KENDO_CONVERTERS: Record<string, KendoConverter> = {
   isnotnull: (field) => ({ field, op: '$notnull' }),
   isempty: (field) => ({ field, op: '$eq', value: '' }),
   isnotempty: (field) => ({ field, op: '$ne', value: '' }),
-  isnullorempty: (field) =>
-    ({
-      $or: [
-        { field, op: '$isnull' },
-        { field, op: '$eq', value: '' },
-      ],
-    }) as ConditionGroup,
-  isnotnullorempty: (field) =>
-    ({
-      $and: [
-        { field, op: '$notnull' },
-        { field, op: '$ne', value: '' },
-      ],
-    }) as ConditionGroup,
+  isnullorempty: (field) => ({
+    $or: [
+      { field, op: '$isnull' },
+      { field, op: '$eq', value: '' },
+    ],
+  }),
+  isnotnullorempty: (field) => ({
+    $and: [
+      { field, op: '$notnull' },
+      { field, op: '$ne', value: '' },
+    ],
+  }),
 }
 
 function readLimit(name: string, value: number | undefined, max: number): number {

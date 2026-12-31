@@ -165,9 +165,10 @@ const WRITTEN_IN_CODE: Case[] = [
   ['fields with an empty name', () => kendo(LEAF, { fields: [''] })],
   ['fields with two targets for one name', () => kendo(LEAF, { fields: ['f', { f: 'g' }] })],
   ...[0, 51, -1, 1.5, NaN, '5', null].map((maxDepth): Case => [`maxDepth: ${String(maxDepth)}`, () => kendo(LEAF, { ...FIELDS, maxDepth })]),
-  ...[0, -1, 1.5, NaN, Infinity, '500', null].map(
-    (maxValues): Case => [`maxValues: ${String(maxValues)}`, () => kendo(LEAF, { ...FIELDS, maxValues })]
-  ),
+  ...[0, -1, 1.5, NaN, Infinity, '500', null].map((maxValues): Case => [
+    `maxValues: ${String(maxValues)}`,
+    () => kendo(LEAF, { ...FIELDS, maxValues }),
+  ]),
   ['resolveField() without a list', () => resolveField('f', undefined as never)],
   ['an adapter without a dialect', () => new KnexConditionAdapter({} as never)],
   ['a dialect that is not the one of the query', () => forKnex('postgres', ITEM)(knex({ client: 'mysql2' })('t'))],

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 
 /**
- * Loads the package the way a project does that installed it. Run after `pnpm build`.
+ * Loads the package, and compiles against it, the way a project does that installed it. Run after `pnpm build`.
  *
  * The packed files go to a temporary folder with a package.json of its own. Inside a checkout the
  * package can import itself by name, and the check would load whatever dist/ lies there.
@@ -35,6 +35,20 @@ function declaredValues(folder) {
   }
   const symbols = checker.getExportsOfModule(checker.getSymbolAtLocation(program.getSourceFile(entry)))
   return symbols.filter(hasValue).map((symbol) => symbol.name)
+}
+
+/** The errors of an app that is itself an ES module and takes the package with `nodenext`. */
+function compileErrors(folder) {
+  const app = join(folder, 'app.mts')
+  writeFileSync(
+    app,
+    `import { ConditionBuilder, KyselyConditionAdapter, type Condition } from '${NAME}'
+const condition: Condition = ConditionBuilder.create<{ id: number }>().where('id').eq(1).build()
+new KyselyConditionAdapter({ dialect: 'postgres' }).serialize(condition)`
+  )
+  // skipLibCheck: the declarations name the types of every peer, also of the one that is missing
+  const program = ts.createProgram([app], { module: ts.ModuleKind.NodeNext, strict: true, skipLibCheck: true, types: [] })
+  return ts.getPreEmitDiagnostics(program).map(({ messageText }) => ts.flattenDiagnosticMessageText(messageText, ' '))
 }
 
 function install(folder, peers) {
@@ -85,6 +99,7 @@ function problemsOf(folder, missing, values, result) {
   if (result.failure) return [`does not load: ${result.failure}`]
   const without = (names, others) => names.filter((name) => !others.includes(name)).join(', ')
   const findings = {
+    'an ES module app does not compile': compileErrors(folder).join('; '),
     'loaded another file': result.file.startsWith(join(folder, 'node_modules')) ? '' : result.file,
     'require() has it, import does not': without(result.required, result.imported),
     'import has it, require() does not': without(result.imported, result.required),

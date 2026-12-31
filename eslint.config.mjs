@@ -8,7 +8,7 @@ import tseslint from 'typescript-eslint'
 
 export default tseslint.config(
   {
-    ignores: ['eslint.config.mjs'],
+    ignores: ['eslint.config.mjs', 'dist/**', 'vitest.config.ts', 'scripts/**'],
   },
   eslint.configs.recommended,
   ...tseslint.configs.recommendedTypeChecked,
@@ -32,9 +32,9 @@ export default tseslint.config(
   {
     rules: {
       // General code style & clarity
-      quotes: ['warn', 'single'],
+      quotes: ['warn', 'single', { avoidEscape: true }],
       'no-duplicate-imports': 'warn',
-      'class-methods-use-this': 'warn',
+      'class-methods-use-this': 'off',
       'no-constructor-return': 'warn',
 
       // Complexity & size limits (SRP, readable functions)
@@ -49,13 +49,17 @@ export default tseslint.config(
       '@typescript-eslint/explicit-member-accessibility': ['warn', { accessibility: 'explicit' }],
       '@typescript-eslint/consistent-type-definitions': ['warn', 'interface'],
       '@typescript-eslint/prefer-readonly': 'warn',
-      '@typescript-eslint/no-extraneous-class': 'warn',
+      '@typescript-eslint/no-extraneous-class': 'off',
+      '@typescript-eslint/no-empty-object-type': 'off',
       '@typescript-eslint/no-explicit-any': 'off',
       '@typescript-eslint/no-floating-promises': 'warn',
       '@typescript-eslint/no-unsafe-argument': 'warn',
       '@typescript-eslint/no-misused-promises': ['warn', { checksVoidReturn: { attributes: false } }],
       '@typescript-eslint/require-await': 'warn',
-      '@typescript-eslint/strict-boolean-expressions': ['warn', { allowNullableString: true, allowNullableBoolean: true, allowNullableNumber: true, allowAny: true }],
+      '@typescript-eslint/strict-boolean-expressions': [
+        'warn',
+        { allowNullableString: true, allowNullableBoolean: true, allowNullableNumber: true, allowAny: true },
+      ],
       '@typescript-eslint/no-unused-vars': ['warn', { ignoreRestSiblings: true, argsIgnorePattern: '^_' }],
 
       // Member ordering (cohesion and readability)

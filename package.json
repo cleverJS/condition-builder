@@ -16,7 +16,10 @@
   "files": [
     "dist/**/*",
     "src/**/*",
+    "docs/*.md",
+    "docs/adr/*.md",
     "README.md",
+    "CHANGELOG.md",
     "AGENTS_INSTRUCTION.md"
   ],
   "publishConfig": {
@@ -56,10 +59,11 @@
     "kendo-ui"
   ],
   "author": "",
-  "license": "Commercial",
+  "license": "MIT",
   "engines": {
-    "node": ">=18"
+    "node": ">=22.17"
   },
+  "packageManager": "pnpm@10.34.10",
   "type": "commonjs",
   "sideEffects": false,
   "peerDependencies": {
@@ -79,7 +83,6 @@
     }
   },
   "devDependencies": {
-    "@eslint/eslintrc": "^3.3.3",
     "@eslint/js": "^9.39.2",
     "@mikro-orm/core": "^6.6.14",
     "@mikro-orm/mssql": "^6.6.14",
@@ -91,29 +94,25 @@
     "@types/better-sqlite3": "^7.6.13",
     "@types/node": "^22.18.13",
     "@types/pg": "^8.23.1",
-    "@types/supertest": "^6.0.3",
-    "@vitest/coverage-v8": "^4.0.16",
-    "better-sqlite3": "^12.5.0",
+    "@vitest/coverage-v8": "^4.1.7",
+    "better-sqlite3": "^12.6.2",
     "eslint": "^9.39.2",
     "eslint-config-prettier": "^10.1.8",
-    "eslint-plugin-prettier": "^5.5.4",
+    "eslint-plugin-prettier": "^5.5.5",
     "eslint-plugin-security": "^3.0.1",
     "eslint-plugin-sonarjs": "^3.0.5",
     "globals": "^17.0.0",
     "knex": "^3.2.10",
-    "kysely": "^0.29.2",
+    "kysely": "^0.29.10",
     "mysql2": "^3.24.6",
-    "pg": "^8.20.0",
-    "prettier": "^3.7.4",
-    "source-map-support": "^0.5.21",
-    "supertest": "^7.2.2",
+    "pg": "^8.23.1",
+    "prettier": "^3.8.1",
     "tarn": "^3.0.2",
     "tedious": "^19.2.2",
-    "ts-node": "^10.9.2",
     "typescript": "^5.9.3",
-    "typescript-eslint": "^8.52.0",
+    "typescript-eslint": "^8.54.0",
     "unplugin-swc": "^1.5.9",
-    "vite-tsconfig-paths": "^6.0.3",
-    "vitest": "^4.0.16"
+    "vite-tsconfig-paths": "^6.0.5",
+    "vitest": "^4.1.7"
   }
 }
