@@ -24,6 +24,7 @@ export function validateConditionItem(item: unknown, path = 'condition'): assert
   if (item === null || typeof item !== 'object' || Array.isArray(item)) {
     throw new Error(`${path}: a condition item must be an object, got ${describe(item)}`)
   }
+  refuseItemWithGroup(item, path)
 
   const { field, op } = item as { field?: unknown; op?: unknown }
   if (typeof field !== 'string' || field.trim().length === 0) {
@@ -46,27 +47,44 @@ export function validateCondition(condition: unknown, path = 'condition'): asser
     throw new Error(`${path}: a condition must be an object, got ${describe(condition)}`)
   }
 
-  // Group-ness is decided by `!== undefined` (not key presence) to stay
-  // consistent with pruneEmptyGroups; JSON input can never carry undefined
-  const group = condition as ConditionGroup
-  const hasAnd = group.$and !== undefined
-  const hasOr = group.$or !== undefined
+  if (isConditionGroup(condition as Condition)) {
+    validateGroup(condition, path)
+  } else {
+    validateConditionItem(condition, path)
+  }
+}
 
-  if (hasAnd && hasOr) {
+function validateGroup(group: ConditionGroup, path: string): void {
+  refuseItemWithGroup(group, path)
+  if (group.$and !== undefined && group.$or !== undefined) {
     throw new Error(`${path}: a condition group must contain either '$and' or '$or', not both`)
   }
 
-  if (hasAnd || hasOr) {
-    const key = hasAnd ? '$and' : '$or'
-    const children = group[key as '$and']
-    if (!Array.isArray(children)) {
-      throw new Error(`${path}.${key} must be an array, got ${describe(children)}`)
-    }
-    children.forEach((child, index) => validateCondition(child, `${path}.${key}[${index}]`))
-    return
+  const key = group.$and !== undefined ? '$and' : '$or'
+  const children: unknown = group[key]
+  if (!Array.isArray(children)) {
+    throw new Error(`${path}.${key} must be an array, got ${describe(children)}`)
   }
+  children.forEach((child, index) => validateCondition(child, `${path}.${key}[${index}]`))
+}
 
-  validateConditionItem(condition, path)
+/** Code that checks only `field` would not see the group in the same object, and the group would run. */
+function refuseItemWithGroup(condition: object, path: string): void {
+  const { field, op } = condition as { field?: unknown; op?: unknown }
+  if (isConditionGroup(condition as Condition) && (field ?? op ?? null) !== null) {
+    const at = typeof field === 'string' ? `${path} (field '${field}')` : path
+    throw new Error(`${at}: a condition item must not contain '$and' or '$or'`)
+  }
+}
+
+/**
+ * The first step of every serializer. Returns null when nothing constrains the query.
+ * An adapter that returns an applier calls it twice: in serialize(), so that the error comes early,
+ * and in the applier, because the caller can change the condition in between.
+ */
+export function validateAndPrune(condition: Condition): Condition | null {
+  validateCondition(condition)
+  return pruneEmptyGroups(condition)
 }
 
 /**
@@ -118,7 +136,8 @@ export function normalizeConditionOperators(condition: unknown): void {
 const VALUE_RULES: Array<{ ops: ReadonlySet<string>; valid: (value: unknown) => boolean; requirement: string }> = [
   {
     ops: ARRAY_OPS,
-    valid: (value) => Array.isArray(value) && value.every((v) => typeof v === 'string' || typeof v === 'number'),
+    // every() skips the holes of a list such as [1, , 2], includes() does not
+    valid: (value) => Array.isArray(value) && !value.includes(undefined) && value.every((v) => typeof v === 'string' || typeof v === 'number'),
     requirement: 'an array of strings or numbers',
   },
   {

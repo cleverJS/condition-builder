@@ -92,8 +92,7 @@ export class ConditionBuilder<TSchema = Record<string, any>> {
   /**
    * Create a ConditionBuilder from an existing ConditionGroup or ConditionItem.
    * The condition is cloned, operators are normalized to canonical form and the
-   * whole tree is validated — malformed input throws here instead of failing
-   * deep inside an adapter at serialization time.
+   * whole tree is validated.
    */
   public static from<TSchema = Record<string, any>>(condition: Condition): ConditionBuilder<TSchema> {
     return new ConditionBuilder<TSchema>(condition)
@@ -160,37 +159,14 @@ export class ConditionBuilder<TSchema = Record<string, any>> {
    * For example: { $and: [{ field: 'name', op: '$eq', value: 'John' }] }
    * becomes: { field: 'name', op: '$eq', value: 'John' }
    */
-  #unwrapSingleCondition(group: Condition): Condition {
-    // If it's not a group, return as is
-    if (!('$and' in group) && !('$or' in group)) {
-      return group
+  #unwrapSingleCondition(condition: Condition): Condition {
+    if (!isConditionGroup(condition)) {
+      return condition
     }
 
-    const key = '$and' in group ? '$and' : '$or'
-    const conditions = group[key]
-
-    // If there's exactly one condition, unwrap it
-    if (conditions && conditions.length === 1) {
-      const singleCondition = conditions[0]
-      // If the single condition is also a group, recursively unwrap it
-      if ('$and' in singleCondition || '$or' in singleCondition) {
-        return this.#unwrapSingleCondition(singleCondition)
-      }
-      // Otherwise return the single condition item
-      return singleCondition
-    }
-
-    // For multiple conditions, recursively unwrap nested groups
-    if (conditions && conditions.length > 1) {
-      group[key] = conditions.map((condition) => {
-        if ('$and' in condition || '$or' in condition) {
-          return this.#unwrapSingleCondition(condition)
-        }
-        return condition
-      })
-    }
-
-    return group
+    const key = condition.$and ? '$and' : '$or'
+    const children = condition[key]!.map((child) => this.#unwrapSingleCondition(child))
+    return children.length === 1 ? children[0] : { [key]: children }
   }
 
   static #isWhereDescriptor(arg: unknown): arg is WhereDescriptor {

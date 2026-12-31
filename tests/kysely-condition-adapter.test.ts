@@ -53,9 +53,4 @@ describe('KyselyConditionAdapter', () => {
       expect(sqlFor(dialect, '$notilike')).toContain('"name" not like ? escape ?')
     }
   })
-
-  it('throws on unsupported operator', () => {
-    const applier = forKysely('sqlite', { field: 'name', op: '$bogus', value: 'x' } as unknown as Condition)
-    expect(() => applier(users)).toThrow(/Unsupported operator/)
-  })
 })

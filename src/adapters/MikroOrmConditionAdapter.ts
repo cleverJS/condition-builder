@@ -2,18 +2,15 @@ import { FilterQuery } from '@mikro-orm/core'
 
 import { Condition, ConditionGroup, ConditionItem } from '../builder'
 import {
-  BETWEEN_OPS,
   isConditionGroup,
   ISqlAdapterOptions,
-  KNOWN_OPERATORS,
   likeOperator,
   mapFieldName,
-  NULL_OPS,
   PATTERN_OPS,
-  pruneEmptyGroups,
   requireDialect,
   SqlDialect,
   toMssqlLikePattern,
+  validateAndPrune,
 } from '../utils'
 
 import { IConditionSerializer, ISerializationOptions } from './interfaces/IConditionAdapter'
@@ -37,19 +34,6 @@ const MIKRO_STANDARD_OPS: Record<string, string> = {
   $notin: '$nin',
 }
 
-function requireValue(field: string, op: string, value: unknown): void {
-  if (!KNOWN_OPERATORS.has(op) || NULL_OPS.has(op)) {
-    return
-  }
-  const values: unknown[] = Array.isArray(value) ? value : [value]
-  if (values.includes(undefined)) {
-    throw new Error(`field '${field}': operator ${op} needs a value, got undefined`)
-  }
-  if (BETWEEN_OPS.has(op) && !(Array.isArray(value) && value.length >= 2)) {
-    throw new Error(`field '${field}': operator ${op} needs an array of two values`)
-  }
-}
-
 /**
  * Adapter to convert ConditionGroup or ConditionItem to MikroORM FilterQuery format
  */
@@ -71,32 +55,23 @@ export class MikroOrmConditionAdapter implements IConditionSerializer<FilterQuer
    */
   // eslint-disable-next-line sonarjs/function-return-type -- FilterQuery<T> is itself a union type in MikroORM
   public serialize<T>(condition: Condition, options?: ISerializationOptions): FilterQuery<T> {
-    // Empty groups are a no-op by contract; prune them at any nesting level
-    const pruned = pruneEmptyGroups(condition)
-    let result = {} as FilterQuery<T>
-    if (pruned && isConditionGroup(pruned)) {
-      result = this.#convertGroup<T>(pruned, options)
-    } else if (pruned) {
-      result = this.#convertItem(pruned, options) as FilterQuery<T>
-    }
-    return result
+    const checked = validateAndPrune(condition)
+    return (checked ? this.#convert(checked, options) : {}) as FilterQuery<T>
   }
 
-  // eslint-disable-next-line sonarjs/function-return-type -- FilterQuery<T> is itself a union type in MikroORM
-  #convertGroup<T>(group: ConditionGroup, options?: ISerializationOptions): FilterQuery<T> {
+  #convert(condition: Condition, options?: ISerializationOptions): Record<string, unknown> {
+    return isConditionGroup(condition) ? this.#convertGroup(condition, options) : this.#convertItem(condition, options)
+  }
+
+  #convertGroup(group: ConditionGroup, options?: ISerializationOptions): Record<string, unknown> {
     const isOr = group.$or !== undefined
     const conditions = (isOr ? group.$or : group.$and) ?? []
-    const converted = conditions.map((cond) => this.serialize<T>(cond, options))
+    const converted = conditions.map((child) => this.#convert(child, options))
 
-    let result: FilterQuery<T>
     if (converted.length === 1) {
-      result = converted[0]
-    } else if (isOr) {
-      result = { $or: converted } as FilterQuery<T>
-    } else {
-      result = { $and: converted } as FilterQuery<T>
+      return converted[0]
     }
-    return result
+    return isOr ? { $or: converted } : { $and: converted }
   }
 
   #convertItem(item: ConditionItem, options?: ISerializationOptions): Record<string, unknown> {
@@ -104,7 +79,6 @@ export class MikroOrmConditionAdapter implements IConditionSerializer<FilterQuer
     const at = (expr: unknown): Record<string, unknown> => ({ [field]: expr })
     const { op } = item
     const value: unknown = 'value' in item ? item.value : undefined
-    requireValue(item.field, op, value)
 
     const mikroOp = MIKRO_STANDARD_OPS[op]
     if (mikroOp) {
@@ -112,24 +86,21 @@ export class MikroOrmConditionAdapter implements IConditionSerializer<FilterQuer
     }
 
     if (PATTERN_OPS.has(op)) {
-      return this.#convertPattern(at, item.field, op, value)
+      return this.#convertPattern(at, item.field, op, value as string)
     }
 
     return this.#convertSpecialItem(at, op, value)
   }
 
-  #convertPattern(at: (expr: unknown) => Record<string, unknown>, field: string, op: string, value: unknown): Record<string, unknown> {
+  #convertPattern(at: (expr: unknown) => Record<string, unknown>, field: string, op: string, value: string): Record<string, unknown> {
     const { negated, like } = likeOperator(op, this.#dialect)
-    if (negated && typeof value !== 'string') {
-      throw new Error(`field '${field}': operator ${op} needs a string pattern`)
-    }
-    if (this.#dialect === 'sqlite' && typeof value === 'string' && value.includes('\\')) {
+    if (this.#dialect === 'sqlite' && value.includes('\\')) {
       throw new Error(
         `field '${field}': operator ${op}: SQLite does not read '\\' in the pattern as an escape character through MikroORM, ` +
           'and the filter would select the wrong rows. Use the Knex or Kysely adapter for this condition.'
       )
     }
-    const pattern = this.#dialect === 'mssql' && typeof value === 'string' ? toMssqlLikePattern(value) : value
+    const pattern = this.#dialect === 'mssql' ? toMssqlLikePattern(value) : value
     const filter = at({ [`$${like}`]: pattern })
     // MikroORM rejects $not inside a property filter ("The operator "not" is not permitted"),
     // so the negation wraps the whole filter instead

@@ -3,7 +3,16 @@ import knex from 'knex'
 import { Kysely, SqliteDialect } from 'kysely'
 import { describe, expect, it } from 'vitest'
 
-import { Condition, ConditionBuilder, ConditionItem, KendoFilter, KendoFilterAdapter } from '../src'
+import {
+  Condition,
+  ConditionBuilder,
+  ConditionItem,
+  isConditionGroup,
+  KendoFilter,
+  KendoFilterAdapter,
+  validateCondition,
+  validateConditionItem,
+} from '../src'
 import { KNOWN_OPERATORS } from '../src/utils'
 
 import { forKnex, forKysely, forMikroOrm } from './support/adapters'
@@ -69,6 +78,20 @@ describe('every way of writing a condition gives the same item', () => {
   })
 })
 
+type Entrance = [name: string, enter: (condition: Condition) => unknown]
+
+// Knex and Kysely refuse in serialize(), before there is a query
+const SERIALIZERS: Entrance[] = [
+  ['Knex', (condition) => forKnex('sqlite', condition)],
+  ['Kysely', (condition) => forKysely('sqlite', condition)],
+  ['MikroORM', (condition) => forMikroOrm('postgres', condition)],
+]
+const ENTRANCES: Entrance[] = [
+  ['from()', (condition) => ConditionBuilder.from(condition)],
+  ['validateCondition()', (condition) => validateCondition(condition)],
+  ...SERIALIZERS,
+]
+
 const VALUES: Record<string, unknown> = {
   'no value': undefined,
   null: null,
@@ -82,8 +105,15 @@ const VALUES: Record<string, unknown> = {
   'two numbers': [1, 2],
   'three numbers': [1, 2, 3],
   'a number and null': [1, null],
+  'a number and undefined': [1, undefined],
+  'two numbers and a hole': [1, , 2],
   'two objects': [{}, {}],
   'two booleans': [true, false],
+  'two Dates': [JAN_2, JAN_2],
+  'a bigint': 10n,
+  'two bigints': [1n, 2n],
+  'a Buffer': Buffer.from('a'),
+  'a RegExp': /^a/,
 }
 
 // README, "Operators"
@@ -103,8 +133,8 @@ const ACCEPTS: Record<string, string[]> = {
   $in: LISTS,
   $notin: LISTS,
   $nin: LISTS,
-  $between: ['two numbers'],
-  $notbetween: ['two numbers'],
+  $between: ['two numbers', 'two Dates'],
+  $notbetween: ['two numbers', 'two Dates'],
   $isnull: ['no value'],
   $notnull: ['no value'],
 }
@@ -114,27 +144,197 @@ it('every operator is in WAYS and in ACCEPTS', () => {
   expect(new Set(Object.keys(ACCEPTS))).toEqual(KNOWN_OPERATORS)
 })
 
-describe('from() takes a value only when the operator can use it', () => {
+describe.each(ENTRANCES)('%s takes a value only when the operator can use it', (_entrance, enter) => {
   describe.each(Object.entries(ACCEPTS))('%s', (op, accepted) => {
     it.each(Object.entries(VALUES))('%s', (name, value) => {
-      const parse = (): unknown => ConditionBuilder.from({ $and: [raw(op, value)] })
-      if (accepted.includes(name)) expect(parse).not.toThrow()
-      else expect(parse).toThrow(/^condition\.\$and\[0\] \(field 'f'\): /)
+      const given = (): unknown => enter({ $and: [raw(op, value)] })
+      if (accepted.includes(name)) expect(given).not.toThrow()
+      else expect(given).toThrow(/^condition\.\$and\[0\] \(field 'f'\): /)
     })
   })
 
   it.each([
-    ['a blank field', { field: '  ', op: '$eq', value: 1 }, /'field' must be a non-empty string/],
-    ['an array', [], /must be an object, got an array/],
-    ['null in a group', { $and: [null] }, /\$and\[0\]: a condition must be an object, got null/],
-    ['a group that is not an array', { $or: raw('$eq', 1) }, /\$or must be an array, got an object/],
+    ['an unknown operator', raw('$bogus', 1), /^condition \(field 'f'\): unknown operator '\$bogus'/],
+    ['a blank field', { field: '  ', op: '$eq', value: 1 }, /^condition: 'field' must be a non-empty string/],
+    ['an empty object', {}, /^condition: 'field' must be a non-empty string/],
+    ['an array', [], /^condition: .* must be an object, got an array/],
+    ['null in a group', { $and: [null] }, /^condition\.\$and\[0\]: a condition must be an object, got null/],
+    ['a group that is an object', { $or: raw('$eq', 1) }, /^condition\.\$or must be an array, got an object/],
+    ['a group that is null', { $and: null }, /^condition\.\$and must be an array, got null/],
+    ['a forgotten $and', { $and: undefined }, /^condition: 'field' must be a non-empty string/],
+    ['a forgotten $or', { $or: undefined }, /^condition: 'field' must be a non-empty string/],
+    ['a forgotten group in a group', { $and: [raw('$eq', 1), { $or: undefined }] }, /^condition\.\$and\[1\]: 'field' must be a non-empty string/],
+    ['$and and $or in one group', { $and: [raw('$eq', 1)], $or: [raw('$eq', 2)] }, /^condition: .* either '\$and' or '\$or', not both/],
   ])('refuses %s', (_name, condition, message) => {
-    expect(() => ConditionBuilder.from(condition as unknown as Condition)).toThrow(message)
+    expect(() => enter(condition as unknown as Condition)).toThrow(message)
+  })
+})
+
+it.each(SERIALIZERS)('%s does not normalize an operator, as from() does', (_adapter, enter) => {
+  expect(() => enter(raw('$EQ', 1))).toThrow("condition (field 'f'): unknown operator '$EQ' (string)")
+})
+
+it.each(['$isnull', '$notnull'])('a descriptor takes only a boolean for %s', (op) => {
+  expect(() => ConditionBuilder.create({ f: { [op]: 'x' } } as never)).toThrow(`${op} accepts only a boolean`)
+  expect(() => ConditionBuilder.create({ f: { [op]: 0 } } as never)).toThrow(`${op} accepts only a boolean`)
+})
+
+const ITEM = raw('$eq', 1)
+const OTHER: ConditionItem = { field: 'g', op: '$eq', value: 2 }
+
+describe('an object that is an item and a group at once', () => {
+  const BOTH = Object.entries<unknown>({
+    '$or beside the item': { ...ITEM, $or: [OTHER] },
+    '$and beside the item': { ...ITEM, $and: [OTHER] },
+    '$and and $or beside the item': { ...ITEM, $and: [OTHER], $or: [OTHER] },
+    'an empty group beside the item': { ...ITEM, $or: [] },
+    'null as the group': { ...ITEM, $or: null },
+    'a field beside the group': { field: 'f', $or: [OTHER] },
+    'an operator beside the group': { op: '$eq', $or: [OTHER] },
+  }) as Array<[string, ConditionItem]>
+  const refusal = (place: string, both: ConditionItem): Error =>
+    new Error(`${place}${'field' in both ? " (field 'f')" : ''}: a condition item must not contain '$and' or '$or'`)
+
+  describe.each([
+    ...ENTRANCES,
+    ['validateConditionItem()', (item: Condition) => validateConditionItem(item)],
+    ['addCondition()', (item: Condition) => ConditionBuilder.create().addCondition(item as ConditionItem)],
+  ])('is refused by %s', (_entrance, enter) => {
+    it.each(BOTH)('%s', (_name, both) => {
+      expect(() => enter(both)).toThrow(refusal('condition', both))
+    })
   })
 
-  it.each(['$isnull', '$notnull'])('a descriptor takes only a boolean for %s', (op) => {
-    expect(() => ConditionBuilder.create({ f: { [op]: 'x' } } as never)).toThrow(`${op} accepts only a boolean`)
-    expect(() => ConditionBuilder.create({ f: { [op]: 0 } } as never)).toThrow(`${op} accepts only a boolean`)
+  describe.each(ENTRANCES)('is refused by %s inside a group', (_entrance, enter) => {
+    it.each(BOTH)('%s', (_name, both) => {
+      const nested = (): unknown => enter({ $or: [ITEM, { $and: [ITEM, both] }] })
+      expect(nested).toThrow(refusal('condition.$or[1].$and[1]', both))
+    })
+  })
+})
+
+const knexDb = knex({ client: 'better-sqlite3', useNullAsDefault: true })
+const kyselyDb = new Kysely<any>({ dialect: new SqliteDialect({ database: new Database(':memory:') }) })
+
+/** Calls serialize(), and gives back a function that makes the query. */
+const APPLIERS: Array<[name: string, prepare: (condition: Condition) => () => unknown]> = [
+  [
+    'Knex',
+    (condition) => {
+      const apply = forKnex('sqlite', condition)
+      return () => {
+        const { sql, bindings } = apply(knexDb('t')).toSQL()
+        return { sql, bindings }
+      }
+    },
+  ],
+  [
+    'Kysely',
+    (condition) => {
+      const apply = forKysely('sqlite', condition)
+      return () => {
+        const { sql, parameters } = apply(kyselyDb.selectFrom('t').selectAll()).compile()
+        return { sql, parameters }
+      }
+    },
+  ],
+]
+
+describe.each(APPLIERS)('%s reads the condition again when it makes the query', (_adapter, prepare) => {
+  it.each<[string, Condition[]]>([
+    ['an empty group', []],
+    ['a group of one', [ITEM]],
+  ])('an item added to %s after serialize() is in the query', (_name, items) => {
+    const group = { $and: [...items] }
+    const query = prepare(group)
+    group.$and.push(OTHER)
+    expect(query()).toEqual(prepare({ $and: [...items, OTHER] })())
+  })
+
+  it('an item added between two uses of one applier is in the second query', () => {
+    const group = { $and: [ITEM] }
+    const query = prepare(group)
+    expect(query()).toEqual(prepare(ITEM)())
+    group.$and.push(OTHER)
+    expect(query()).toEqual(prepare({ $and: [ITEM, OTHER] })())
+  })
+
+  it('an item removed from a group after serialize() is not', () => {
+    const group = { $and: [ITEM, OTHER] }
+    const query = prepare(group)
+    group.$and.shift()
+    expect(query()).toEqual(prepare(OTHER)())
+  })
+
+  it.each([
+    ['an object as its value', { value: { $ne: null } }, '$eq requires a simple value (string|number|Date|boolean|null)'],
+    ['undefined as its value', { value: undefined }, 'value is required for operator $eq'],
+    ['a group beside it', { $or: [OTHER] }, "a condition item must not contain '$and' or '$or'"],
+  ])('an item that gets %s after serialize() is refused', (_name, change, message) => {
+    const item = { ...ITEM }
+    const query = prepare({ $and: [OTHER, item] })
+    Object.assign(item, change)
+    expect(query).toThrow(new Error(`condition.$and[1] (field 'f'): ${message}`))
+  })
+})
+
+describe('a key that holds undefined counts as absent', () => {
+  const ADAPTERS: Entrance[] = [
+    ...APPLIERS.map(([name, prepare]): Entrance => [name, (condition) => prepare(condition)()]),
+    ['MikroORM', (condition) => forMikroOrm('postgres', condition)],
+  ]
+  const either = [ITEM, OTHER]
+  const itemWithKeys = { ...ITEM, $and: undefined, $or: undefined } as unknown as ConditionItem
+
+  const SAME = Object.entries<[given: unknown, plain: Condition]>({
+    'an item': [itemWithKeys, ITEM],
+    'an item in a group': [{ $or: [OTHER, itemWithKeys] }, { $or: [OTHER, ITEM] }],
+    'an item without a value': [{ ...raw('$isnull'), value: undefined }, raw('$isnull')],
+    'a group': [{ $and: undefined, $or: either }, { $or: either }],
+    'a group with the fields of an item, unused': [{ field: undefined, op: null, value: null, $or: either }, { $or: either }],
+  })
+  class Node {
+    public constructor(private readonly item: ConditionItem) {}
+    public get field(): string {
+      return this.item.field
+    }
+    public get op(): string {
+      return this.item.op
+    }
+    public get value(): unknown {
+      return 'value' in this.item ? this.item.value : undefined
+    }
+  }
+  const SAME_IN_ADAPTERS: typeof SAME = [
+    ['an unknown key in an item', [{ ...ITEM, note: 'x' }, ITEM]],
+    ['an unknown key in a group', [{ $or: either, note: 'x' }, { $or: either }]],
+    ['a class with getters', [new Node(ITEM), ITEM]],
+  ]
+
+  describe.each(ADAPTERS)('%s', (_adapter, write) => {
+    it.each([...SAME, ...SAME_IN_ADAPTERS])('%s', (_name, [given, plain]) => {
+      expect(write(given as Condition)).toEqual(write(plain))
+    })
+  })
+
+  it.each(SAME)('from(): %s', (_name, [given, plain]) => {
+    expect(ConditionBuilder.from(given as Condition).build()).toEqual(ConditionBuilder.from(plain).build())
+  })
+
+  it('what the builder adds afterwards narrows the condition', () => {
+    const narrowed = (condition: unknown): Condition =>
+      ConditionBuilder.from(condition as Condition)
+        .where('h', '$eq', 3)
+        .build()
+    const added: Condition = { field: 'h', op: '$eq', value: 3 }
+    expect(narrowed(itemWithKeys)).toEqual({ $and: [ITEM, added] })
+    expect(narrowed({ $and: undefined, $or: either })).toEqual({ $and: [{ $or: either }, added] })
+    expect(ConditionBuilder.create({ g: 2 }).addCondition(itemWithKeys).build()).toEqual({ $and: [OTHER, ITEM] })
+  })
+
+  it('isConditionGroup() needs a group key that is not undefined', () => {
+    expect([itemWithKeys, ITEM, { $and: undefined }, { $or: undefined }].map(isConditionGroup)).toEqual([false, false, false, false])
+    expect([{ $and: undefined, $or: either }, { $and: either }, { $or: [] }].map(isConditionGroup)).toEqual([true, true, true])
   })
 })
 
@@ -171,51 +371,6 @@ it('49 nested groups are accepted and the 50th throws', () => {
   expect(() => nest(ConditionBuilder.create(), 50)).toThrow('Maximum nesting depth of 50 exceeded')
 })
 
-describe('a raw condition that skipped from()', () => {
-  const knexDb = knex({ client: 'better-sqlite3', useNullAsDefault: true })
-  const kyselyDb = new Kysely<any>({ dialect: new SqliteDialect({ database: new Database(':memory:') }) })
-  const toKnex = (condition: Condition): unknown => forKnex('sqlite', condition)(knexDb('t')).toSQL()
-  const toKysely = (condition: Condition) => forKysely('sqlite', condition)(kyselyDb.selectFrom('t').selectAll()).compile()
-  const toMikroOrm = (condition: Condition): unknown => forMikroOrm('postgres', condition)
-
-  describe.each([
-    ['Knex', toKnex],
-    ['Kysely', toKysely],
-    ['MikroORM', toMikroOrm],
-  ])('%s', (_adapter, write) => {
-    it('refuses an unknown operator', () => {
-      expect(() => write(raw('$bogus', 1))).toThrow('Unsupported operator: $bogus')
-    })
-
-    it('refuses $and and $or in one group', () => {
-      expect(() => write({ $and: [raw('$eq', 1)], $or: [raw('$eq', 2)] })).toThrow(/either '\$and' or '\$or', not both/)
-    })
-  })
-
-  const UNDEFINED = Object.keys(ACCEPTS)
-    .filter((op) => op !== '$isnull' && op !== '$notnull')
-    .map((op): [string, Condition] => {
-      const takesArray = /in$|between$/.test(op)
-      return [op, { field: 'f', op, value: takesArray ? [1, undefined] : undefined } as unknown as Condition]
-    })
-
-  // MikroORM: mikro-orm-adapter.test.ts
-  it.each(UNDEFINED)('Knex refuses undefined for %s', (_op, condition) => {
-    expect(() => toKnex(condition)).toThrow(/Undefined binding/)
-  })
-
-  it.each(UNDEFINED)('known defect: Kysely binds undefined for %s instead of refusing it', (_op, condition) => {
-    expect(toKysely(condition).parameters).toContain(undefined)
-  })
-
-  it.each([
-    ['an object acts as an operator', { $ne: null }],
-    ['an array acts as $in', [5, 10]],
-  ])('known defect: as the value of $eq in MikroORM, %s instead of being refused', (_name, value) => {
-    expect(toMikroOrm(raw('$eq', value))).toEqual({ f: value })
-  })
-})
-
 describe('Kendo input', () => {
   const parse = (filter: unknown) => (): unknown => new KendoFilterAdapter().deserialize(filter as KendoFilter)
 
@@ -236,5 +391,43 @@ describe('Kendo input', () => {
       { field: 'b', operator: 'eq', value: 2 },
     ]
     expect(parse({ logic, filters })).toThrow(/requires 'logic' to be 'and' or 'or'/)
+  })
+
+  const leaf = { field: 'f', operator: 'eq', value: 1 }
+  const hidden = [{ field: 'g', operator: 'eq', value: 2 }]
+
+  it.each([
+    ['a group beside the filter', { ...leaf, logic: 'or', filters: hidden }],
+    ['an empty group beside the filter', { ...leaf, logic: 'or', filters: [] }],
+    ['a field beside the group', { logic: 'or', filters: hidden, field: 'f' }],
+    ['an operator beside the group', { logic: 'or', filters: hidden, operator: 'eq' }],
+  ])('refuses %s', (_name, both) => {
+    const message = /^Kendo filter for field '.*' must not contain 'logic' and 'filters'$/
+    expect(parse(both)).toThrow(message)
+    expect(parse({ logic: 'and', filters: [leaf, both] })).toThrow(message)
+  })
+
+  it.each([
+    ['only a logic', { ...leaf, logic: 'or' }],
+    ['only filters', { ...leaf, filters: hidden }],
+    ['only empty filters', { ...leaf, filters: [] }],
+    ['filters and a logic that is null', { ...leaf, logic: null, filters: hidden }],
+    ['a logic and filters that are null', { ...leaf, logic: 'or', filters: null }],
+  ])('a filter with %s beside it is read as the filter', (_name, filter) => {
+    expect(new KendoFilterAdapter().deserialize(filter as unknown as KendoFilter).build()).toEqual(ITEM)
+  })
+
+  it('a group without filters is refused', () => {
+    expect(parse({ logic: 'and' })).toThrow("Kendo composite filter requires 'filters' to be an array")
+  })
+
+  describe.each([null, undefined])('a member that is %s counts as absent', (absent) => {
+    it.each<[string, unknown, Condition]>([
+      ['field and operator of a group', { logic: 'or', filters: [leaf, ...hidden], field: absent, operator: absent }, { $or: [ITEM, OTHER] }],
+      ['filters of a filter', { ...leaf, filters: absent }, ITEM],
+      ['logic and filters of a filter', { ...leaf, logic: absent, filters: absent }, ITEM],
+    ])('%s', (_name, filter, expected) => {
+      expect(new KendoFilterAdapter().deserialize(filter as KendoFilter).build()).toEqual(expected)
+    })
   })
 })

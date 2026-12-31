@@ -80,6 +80,16 @@ const condition = ConditionBuilder.create()
   .build()
 ```
 
+### Validation
+
+`from()`, `addCondition()` and `serialize()` of the Knex, Kysely and MikroORM adapters run the same check on a condition and throw. The message names the place in the tree and the field. `validateCondition()` and `validateConditionItem()` are exported. Without a condition they differ: `from(undefined)` and `from(null)` start an empty builder, which selects every row, while `serialize()` and `validateCondition()` throw.
+
+- Only the value types in "Operators Quick Reference" are allowed. Refused are, for example, `undefined`, a `bigint` (write `String(value)`), a `Buffer`, an object, an entity, and `null`, a boolean or a `Date` in a list. Instead of `$in`, write an `$or` group of `$eq`, with `$isnull` for `null`, but keep `$in: []` for a list that is empty: an empty `$or` group selects every row. Instead of `$notin`, write an `$and` group of `$ne`, and leave `null` out.
+- An expression or a subquery of a query builder is not a value of a condition. Put it into the query next to the adapter: `knex('files').modify(applyConditions).where('hash', buffer)`.
+- An object that is an item and a group at once, such as `{ field, op, value, $or: [...] }`, is refused.
+- `from()` and `addCondition()` normalize the operator (`$EQ` → `$eq`). The adapters refuse another spelling.
+- A group key that holds `undefined` counts as absent, so `{ $and: undefined }` throws. `{ $and: [] }` is an empty group and constrains nothing.
+
 ### Typed Schema
 
 Pass a type parameter for field name autocomplete and compile-time checking:
@@ -239,7 +249,7 @@ MikroORM operator mapping notes:
 - `$notbetween` → `{ $or: [{ $lt: start }, { $gt: end }] }`
 - `$notlike` → `{ $not: { field: { $like: value } } }`
 - `$isnull` → `{ field: null }`
-- A value of `undefined` throws for every operator that needs a value. A range that is not an array of at least two values throws. A negated pattern that is not a string throws.
+- For a relation, the value is the id, not an entity. Put a filter on the other table next to the converted condition: `em.find(Book, { $and: [where, { author: { name: 'Ann' } }] })`.
 
 The Knex and Kysely adapters also work inside MikroORM. MikroORM 6: apply `KnexConditionAdapter` to `em.createQueryBuilder(Entity).select('id').getKnexQuery()` and await that query itself. Do not pass it to `em.getConnection().execute(query)`, which sends the text as `varchar` on SQL Server. MikroORM 7 has no `getKnexQuery()`: apply `KyselyConditionAdapter` to a query from `em.getKysely()`; on MySQL and MariaDB, call `await orm.connect()` once before the first `getKysely()`. Both use column names, not property names.
 
@@ -298,7 +308,7 @@ Kendo operator mapping:
 | `isnullorempty` | `$or` group | `$isnull` OR `$eq ''` |
 | `isnotnullorempty` | `$and` group | `$notnull` AND `$ne ''` |
 
-An operator that needs a value throws when the value is missing. Of these operators, only `eq` and `neq` accept `null`. Only `in` accepts an array, and none accepts a plain object.
+An operator that needs a value throws when the value is missing. Of these operators, only `eq` and `neq` accept `null`. Only `in` accepts an array, and none accepts a plain object. A filter with both `logic` and `filters` is a group, and it throws when it also has `field` or `operator`. With `field` or `operator` and only one of `logic` and `filters`, it is read as a plain filter. If one of these four members is `null` or `undefined`, it counts as absent.
 
 Pattern values are automatically escaped (`%`, `_`, `\` and `[`). The escaping is literal only where the query has `ESCAPE '\'` (Knex and Kysely add it) or where `\` is the default escape character (PostgreSQL, and MySQL without the SQL mode `NO_BACKSLASH_ESCAPES`). MikroORM adds no ESCAPE clause: for `'mssql'` its adapter rewrites the pattern, and for `'sqlite'` it throws for escaped patterns. "The `dialect` option" above says which properties are covered.
 
@@ -368,7 +378,8 @@ import type { Condition, IConditionSerializer, ISerializationOptions } from '@cl
 
 class MySerializer implements IConditionSerializer<MyQueryFormat> {
   public serialize(condition: Condition, options?: ISerializationOptions): MyQueryFormat {
-    // Walk the condition tree:
+    // First validateCondition(condition), then pruneEmptyGroups(condition): null means "no constraint".
+    // Walk the tree. Use isConditionGroup(node) to tell the two apart, not `'$and' in node`:
     // - ConditionItem: { field, op, value }
     // - ConditionGroup: { $and: Condition[] } or { $or: Condition[] }
     //

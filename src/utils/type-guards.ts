@@ -1,7 +1,9 @@
 import { Condition, ConditionGroup, Range, SimpleValue } from '../builder/interfaces/types'
 
+/** A key that holds `undefined` counts as absent. */
 export function isConditionGroup(condition: Condition): condition is ConditionGroup {
-  return '$and' in condition || '$or' in condition
+  const { $and, $or } = condition as ConditionGroup
+  return $and !== undefined || $or !== undefined
 }
 
 export function isSimpleValue(value: unknown): value is SimpleValue {

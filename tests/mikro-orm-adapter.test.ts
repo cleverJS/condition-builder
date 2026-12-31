@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
-import { Condition, ConditionItem } from '../src'
+import { Condition } from '../src'
 
 import { forMikroOrm } from './support/adapters'
 
-// Which rows each operator selects is in adapter-parity.test.ts (it needs PostgreSQL or SQL Server)
+// Which rows each operator selects is in adapter-parity.test.ts, and what is refused in condition-input.test.ts
 
 describe('MikroOrmAdapter', () => {
   it('writes operators, nested groups and mapped names as one filter object', () => {
@@ -66,18 +66,6 @@ describe('MikroOrmAdapter', () => {
     expect(forMikroOrm('postgres', condition)).toEqual({ name: { $like: '[\\^b]%' } })
   })
 
-  it('leaves a pattern that is not a string as it is for the positive operators', () => {
-    const like = { field: 'name', op: '$like', value: /^a/ } as unknown as ConditionItem
-    expect(forMikroOrm('mssql', like)).toEqual({ name: { $like: /^a/ } })
-  })
-
-  it.each(['$notlike', '$notilike'])('refuses a pattern that is not a string for %s', (op) => {
-    for (const value of [/^a/, 5, null, ['a%']]) {
-      const item = { field: 'name', op, value } as unknown as ConditionItem
-      expect(() => forMikroOrm('postgres', item)).toThrow(`field 'name': operator ${op} needs a string pattern`)
-    }
-  })
-
   it('uses $ilike only for postgres', () => {
     const ilike: Condition = { field: 'name', op: '$ilike', value: 'a%' }
     const notIlike: Condition = { field: 'name', op: '$notilike', value: 'a%' }
@@ -107,61 +95,5 @@ describe('MikroOrmAdapter', () => {
       expect(() => forMikroOrm('sqlite', escaped)).toThrow(/select the wrong rows\. Use the Knex or Kysely adapter/)
       expect(forMikroOrm('sqlite', { field: 'title', op, value: '%a_b%' })).toEqual(filter('$like', '%a_b%'))
     })
-  })
-
-  it.each([
-    '$eq',
-    '$ne',
-    '$gt',
-    '$gte',
-    '$lt',
-    '$lte',
-    '$like',
-    '$notlike',
-    '$ilike',
-    '$notilike',
-    '$in',
-    '$nin',
-    '$notin',
-    '$between',
-    '$notbetween',
-  ])('rejects an undefined or missing value for %s and names the field and operator', (op) => {
-    const message = `field 'qty': operator ${op} needs a value, got undefined`
-    const items = [
-      { field: 'qty', op, value: undefined },
-      { field: 'qty', op },
-    ] as ConditionItem[]
-    for (const item of items) {
-      expect(() => forMikroOrm('postgres', { $or: [{ field: 'id', op: '$eq', value: 1 }, item] })).toThrow(message)
-    }
-  })
-
-  it.each([
-    ['$in', [1, undefined]],
-    ['$notin', [undefined]],
-    ['$between', [undefined, 5]],
-    ['$notbetween', [1, undefined]],
-  ])('rejects an undefined inside the array of %s: %j', (op, value) => {
-    const item = { field: 'qty', op, value } as unknown as ConditionItem
-    expect(() => forMikroOrm('postgres', item)).toThrow(`field 'qty': operator ${op} needs a value, got undefined`)
-  })
-
-  it.each(['$between', '$notbetween'])('rejects a range for %s that is not an array of two values', (op) => {
-    for (const value of [[], [1], '5', 'ab', 5, null, { 0: 1, 1: 2 }]) {
-      const item = { field: 'qty', op, value } as unknown as ConditionItem
-      expect(() => forMikroOrm('postgres', item)).toThrow(`field 'qty': operator ${op} needs an array of two values`)
-    }
-  })
-
-  it('still accepts null, an empty $in and values that strict validation would reject', () => {
-    const boxed = { field: 'big', op: '$gt', value: 10n } as unknown as ConditionItem
-    expect(forMikroOrm('postgres', { field: 'qty', op: '$eq', value: null })).toEqual({ qty: null })
-    expect(forMikroOrm('postgres', { field: 'qty', op: '$in', value: [] })).toEqual({ qty: { $in: [] } })
-    expect(forMikroOrm('postgres', boxed)).toEqual({ big: { $gt: 10n } })
-    expect(forMikroOrm('postgres', { field: 'qty', op: '$isnull', value: undefined } as ConditionItem)).toEqual({ qty: null })
-  })
-
-  it('names an unsupported operator even when it has no value', () => {
-    expect(() => forMikroOrm('postgres', { field: 'qty', op: '$isNull' } as unknown as ConditionItem)).toThrow('Unsupported operator: $isNull')
   })
 })

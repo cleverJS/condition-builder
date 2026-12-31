@@ -327,7 +327,7 @@ const condition = ConditionBuilder.create()
 
 ## Validation & Semantics
 
-`ConditionBuilder.from()` (and the constructor) deep-clone, normalize and **validate** the incoming condition tree — malformed JSON fails immediately with a pointed message (including the path and field name) instead of failing deep inside an adapter at serialization time:
+`ConditionBuilder.from()` (and the constructor) deep-clone the condition, normalize its operators and **validate** the whole tree. The Knex, Kysely and MikroORM adapters run the same check in `serialize()`, before they write anything. Knex and Kysely run it again when the applier builds the query, because the condition can change in between. The message names the place in the tree and the field:
 
 ```typescript
 ConditionBuilder.from({ field: 'age', op: '$foo', value: 1 })
@@ -335,9 +335,28 @@ ConditionBuilder.from({ field: 'age', op: '$foo', value: 1 })
 
 ConditionBuilder.from({ $and: [...], $or: [...] })
 // Error: condition: a condition group must contain either '$and' or '$or', not both
+
+new KnexConditionAdapter({ dialect: 'postgres' }).serialize({ $and: [{ field: 'age', op: '$gt', value: null }] })
+// Error: condition.$and[0] (field 'age'): $gt requires a comparable value (string|number|Date)
 ```
 
-Operators are normalized to canonical form (`$EQ`/`eq` → `$eq`). The standalone `validateCondition()` / `validateConditionItem()` helpers are exported for validating conditions at your own API boundaries.
+What is refused:
+
+- **A value that the operator does not take.** The table in [Operators](#operators) is complete. So `undefined`, a `bigint`, a `Buffer`, an object, and `null`, a boolean or a `Date` in a list are refused. Write a `bigint` as text: `String(value)`. Write a list of dates for `$in` as an `$or` group of `$eq`, and for `$notin` as an `$and` group of `$ne`. Keep `$in: []` for a list that is empty: an empty `$or` group selects every row.
+- **An object that is an item and a group at once,** such as `{ field, op, value, $or: [...] }`. Code that checks only `field` would not see the group.
+- **An operator in another spelling,** only in the adapters. `from()` normalizes it (`$EQ`/`eq` → `$eq`).
+
+A group key that holds `undefined` counts as absent. So `{ $and: conditions }` with a forgotten `conditions` throws, and does not select every row. `{ $and: [] }` is an empty group.
+
+No condition at all is different: `from(undefined)` and `from(null)` start an empty builder, which selects every row. `serialize()` and `validateCondition()` refuse both.
+
+A condition is a portable format, so it cannot hold an expression, a subquery or an entity of one query builder. Put such a value into the query, next to the adapter:
+
+```typescript
+const rows = await knex('files').modify(applyConditions).where('hash', buffer)
+```
+
+`validateCondition()` and `validateConditionItem()` are exported for your own API boundaries.
 
 Behavioral contract, identical across all adapters (covered by a cross-adapter parity test suite):
 
@@ -477,8 +496,7 @@ const users = await em.find(User, where)
 - `$notbetween` is converted to `{ $or: [{ $lt: start }, { $gt: end }] }`
 - `$notlike` is converted to `{ $not: { field: { $like: value } } }`
 - `$isnull` is converted to `{ field: null }`
-- An operator that needs a value throws when the value is `undefined`. MikroORM would read it as `IS NULL` and select other rows.
-- `$between` and `$notbetween` throw when the value is not an array of at least two values. `$notlike` and `$notilike` throw when the pattern is not a string.
+- For a relation, the value is the id. An entity, a `Reference` or a filter on the other table, such as `{ name: 'Ann' }`, is not a value of a condition. Put it next to the converted condition: `em.find(Book, { $and: [where, { author: { name: 'Ann' } }] })`.
 
 **What the `dialect` changes in a pattern:**
 - `$ilike` and `$notilike` stay `$ilike` for `'postgres'` and become `$like` for the other dialects.
@@ -580,6 +598,8 @@ const condition = builder.build()
 
 An operator that needs a value throws when the value is missing. Of these operators, only `eq` and `neq` accept `null`. Only `in` accepts an array, and none accepts a plain object. An empty string is a value: `contains` with `''` matches every row that is not `NULL`.
 
+A filter with both `logic` and `filters` is a group. A group that also has `field` or `operator` throws, because code that checks only `field` would not see the group. A filter with `field` or `operator` and only one of `logic` and `filters` is read as a plain filter. If one of these four members is `null` or `undefined`, it counts as absent.
+
 Pattern values are automatically escaped (`%`, `_`, `\` and `[`; SQL Server reads `[...]` as a character class), and the Knex/Kysely adapters emit an explicit `ESCAPE` clause, so escaping behaves identically on every dialect (including SQLite and MSSQL, which have no default escape character). The MikroORM adapter covers PostgreSQL, SQL Server, and MySQL without the SQL mode `NO_BACKSLASH_ESCAPES`; with `dialect: 'sqlite'` it throws for every text filter whose text has an escaped character. Negated pattern operators map to `$notilike` so an operator and its negation stay case-insensitive symmetrically. The `escapeLikeValue()` helper is exported for building your own patterns from user input.
 
 ### Adapter Registry
@@ -669,12 +689,14 @@ To create a custom adapter, implement `IConditionSerializer` and/or `IConditionD
 
 ```typescript
 import type { Condition, IConditionSerializer, IConditionDeserializer } from '@cleverjs/condition-builder'
-import { ConditionBuilder } from '@cleverjs/condition-builder'
+import { ConditionBuilder, isConditionGroup, pruneEmptyGroups, validateCondition } from '@cleverjs/condition-builder'
 
 // Serializer: Condition → your target format
 class MySerializer implements IConditionSerializer<MyQueryFormat> {
   public serialize(condition: Condition): MyQueryFormat {
-    // Convert condition tree to your target format
+    validateCondition(condition)                 // throws, as the built-in adapters do
+    const pruned = pruneEmptyGroups(condition)   // null when nothing constrains the query
+    // Convert the tree to your target format. Use isConditionGroup() to tell a group from an item
   }
 }
 

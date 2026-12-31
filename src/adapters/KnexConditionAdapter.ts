@@ -1,7 +1,7 @@
 import type { Knex } from 'knex'
 
 import { Condition, ConditionGroup, ConditionItem } from '../builder'
-import { isConditionGroup, ISqlAdapterOptions, likeOperator, mapFieldName, PATTERN_OPS, pruneEmptyGroups, requireDialect, SqlDialect } from '../utils'
+import { isConditionGroup, ISqlAdapterOptions, likeOperator, mapFieldName, PATTERN_OPS, requireDialect, SqlDialect, validateAndPrune } from '../utils'
 
 import { IConditionSerializer, ISerializationOptions } from './interfaces/IConditionAdapter'
 
@@ -53,18 +53,11 @@ export class KnexConditionAdapter implements IConditionSerializer<KnexConditionA
   }
 
   public serialize(condition: Condition, options?: ISerializationOptions): KnexConditionApplier {
+    validateAndPrune(condition)
     return (qb: Knex.QueryBuilder) => {
       this.#checkClient(qb)
-      // Empty groups are a no-op by contract; prune them so they cannot
-      // poison the query at any nesting level
-      const pruned = pruneEmptyGroups(condition)
-      if (!pruned) {
-        return qb
-      }
-      if (isConditionGroup(pruned)) {
-        return this.#applyGroup(qb, pruned, options)
-      }
-      return this.#applyItem(qb, pruned, options)
+      const checked = validateAndPrune(condition)
+      return checked ? this.#applyCondition(qb, checked, options) : qb
     }
   }
 

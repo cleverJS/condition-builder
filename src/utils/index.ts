@@ -7,6 +7,7 @@ export type { ISqlAdapterOptions, SqlDialect } from './dialect'
 export {
   validateCondition,
   validateConditionItem,
+  validateAndPrune,
   pruneEmptyGroups,
   normalizeOperator,
   normalizeConditionOperators,

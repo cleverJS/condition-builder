@@ -155,7 +155,14 @@ export class KendoFilterAdapter implements IConditionDeserializer<KendoFilter> {
   }
 
   #isCompositeFilter(filter: KendoFilter): filter is IKendoGroup {
-    return 'logic' in filter && 'filters' in filter
+    const { field, operator, logic, filters } = filter as Partial<IKendoItem & IKendoGroup>
+    const isItem = (field ?? operator ?? null) !== null
+    const hasLogic = (logic ?? null) !== null
+    const hasFilters = (filters ?? null) !== null
+    if (isItem && hasLogic && hasFilters) {
+      throw new Error(`Kendo filter for field '${String(field)}' must not contain 'logic' and 'filters'`)
+    }
+    return !isItem && (hasLogic || hasFilters)
   }
 
   #convertCompositeFilter(filter: IKendoGroup, options?: IDeserializationOptions): ConditionGroup {

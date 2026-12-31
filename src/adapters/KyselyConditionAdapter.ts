@@ -1,7 +1,7 @@
 import type { Expression, ExpressionBuilder, sql as kyselySql, SqlBool } from 'kysely'
 
 import { Condition, ConditionGroup, ConditionItem } from '../builder'
-import { isConditionGroup, ISqlAdapterOptions, likeOperator, mapFieldName, PATTERN_OPS, pruneEmptyGroups, requireDialect, SqlDialect } from '../utils'
+import { isConditionGroup, ISqlAdapterOptions, likeOperator, mapFieldName, PATTERN_OPS, requireDialect, SqlDialect, validateAndPrune } from '../utils'
 
 import { IConditionSerializer, ISerializationOptions } from './interfaces/IConditionAdapter'
 
@@ -61,15 +61,14 @@ export class KyselyConditionAdapter implements IConditionSerializer<KyselyCondit
   }
 
   public serialize(condition: Condition, options?: ISerializationOptions): KyselyConditionApplier {
+    validateAndPrune(condition)
     return (<QB>(qb: QB): QB => {
-      // Empty groups are a no-op by contract; prune them so a nested empty $or
-      // cannot collapse the whole query to `1 = 0`
-      const pruned = pruneEmptyGroups(condition)
-      if (!pruned) {
+      const checked = validateAndPrune(condition)
+      if (!checked) {
         return qb
       }
       const whereCapable = qb as unknown as { where: (factory: (eb: KyselyExpressionBuilder) => KyselyBoolExpression) => unknown }
-      const applied = whereCapable.where((eb) => this.#buildExpression(eb, pruned, options))
+      const applied = whereCapable.where((eb) => this.#buildExpression(eb, checked, options))
       return applied as QB
     }) as KyselyConditionApplier
   }
