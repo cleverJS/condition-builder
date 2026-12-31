@@ -7,7 +7,7 @@ import { DATABASES, ILiveDatabase } from './support/databases'
 import { IMikroOrm, MIKRO_ORM, MikroVersion, openMikroOrm } from './support/mikro-orm'
 
 /**
- * README, "MikroORM Adapter": on SQL Server the text of some properties is sent as `varchar`, and
+ * docs/library-workarounds.md: on SQL Server the text of some properties is sent as `varchar`, and
  * characters that the database's code page does not have are lost. Every column here can hold them.
  */
 

@@ -1,13 +1,18 @@
 import {
+  BETWEEN_OPS,
+  checkDepth,
   deepClone,
   isConditionGroup,
-  isRangeValue,
   KNOWN_OPERATORS,
+  MAX_NESTING_DEPTH,
   normalizeConditionOperators,
   normalizeOperator,
+  NULL_OPS,
   pruneEmptyGroups,
+  requireLevel,
   validateCondition,
   validateConditionItem,
+  validateOperatorValue,
 } from '../utils'
 
 import { FieldBuilder } from './FieldBuilder'
@@ -29,17 +34,17 @@ import {
 } from './interfaces/types'
 
 export class ConditionBuilder<TSchema = Record<string, any>> {
-  static readonly #MAX_NESTING_DEPTH = 50
-
   readonly #root: ConditionGroup
   readonly #current: ConditionGroup[] = []
 
   public static get MAX_NESTING_DEPTH(): number {
-    return ConditionBuilder.#MAX_NESTING_DEPTH
+    return MAX_NESTING_DEPTH
   }
 
   public constructor(initialCondition?: Condition) {
     if (initialCondition) {
+      // An $or root gets a level more below, and the builder must not make a tree that is too deep for the adapters
+      checkDepth(initialCondition, MAX_NESTING_DEPTH - ((initialCondition as ConditionGroup).$or ? 1 : 0))
       const cloned = deepClone(initialCondition)
       normalizeConditionOperators(cloned)
       validateCondition(cloned)
@@ -79,11 +84,11 @@ export class ConditionBuilder<TSchema = Record<string, any>> {
 
     if (ConditionBuilder.#isWhereDescriptor(arg)) {
       ConditionBuilder.#assertNotConditionShape(arg)
-      return builder.#handleWhereDescriptor(deepClone(arg) as WhereDescriptor<TSchema>)
+      return builder.#handleWhereDescriptor(deepClone(arg, Error) as WhereDescriptor<TSchema>)
     }
 
     if (typeof arg === 'string' && arg.length > 0 && op !== undefined) {
-      return builder.#handleOperatorCondition(arg, op, deepClone(value))
+      return builder.#handleOperatorCondition(arg, op, deepClone(value, Error))
     }
 
     throw new Error('Invalid arguments for ConditionBuilder.create(): expected no arguments, a descriptor object, or (field, operator, value)')
@@ -113,14 +118,14 @@ export class ConditionBuilder<TSchema = Record<string, any>> {
   ): ConditionBuilder<TSchema> | FieldBuilder<TSchema> {
     if (ConditionBuilder.#isWhereDescriptor(arg)) {
       ConditionBuilder.#assertNotConditionShape(arg)
-      return this.#handleWhereDescriptor(deepClone(arg))
+      return this.#handleWhereDescriptor(deepClone(arg, Error))
     }
 
     if (op === undefined) {
       return new FieldBuilder<TSchema>(this, arg)
     }
 
-    return this.#handleOperatorCondition(arg, op, deepClone(value))
+    return this.#handleOperatorCondition(arg, op, deepClone(value, Error))
   }
 
   public orGroup(callback: (builder: ConditionBuilder<TSchema>) => void): ConditionBuilder<TSchema> {
@@ -211,7 +216,13 @@ export class ConditionBuilder<TSchema = Record<string, any>> {
   #handleOperatorCondition(field: string, op: string, value: unknown): ConditionBuilder<TSchema> {
     const canonical = normalizeOperator(op)
     if (!KNOWN_OPERATORS.has(canonical)) {
-      throw new Error(`Unknown operator: ${op}`)
+      throw new Error(`Unknown operator: ${op} (field '${field}')`)
+    }
+    if (BETWEEN_OPS.has(canonical)) {
+      validateOperatorValue(canonical, value, `condition (field '${field}')`, Error)
+    }
+    if (NULL_OPS.has(canonical) && value !== undefined && typeof value !== 'boolean') {
+      throw new Error(`condition (field '${field}'): ${canonical} accepts only a boolean or no value`)
     }
     return this.#applyOperator(new FieldBuilder<TSchema>(this, field), canonical, value)
   }
@@ -255,16 +266,11 @@ export class ConditionBuilder<TSchema = Record<string, any>> {
   }
 
   #applyBetween(fb: FieldBuilder<TSchema>, op: '$between' | '$notbetween', value: unknown): ConditionBuilder<TSchema> {
-    if (!Array.isArray(value) || value.length !== 2 || !isRangeValue(value[0]) || !isRangeValue(value[1])) {
-      throw new Error(`${op} requires a tuple/array of two values [start, end], each being string|number|Date`)
-    }
-    return op === '$between' ? fb.between(value[0], value[1]) : fb.notBetween(value[0], value[1])
+    const [start, end] = value as BetweenValue
+    return op === '$between' ? fb.between(start, end) : fb.notBetween(start, end)
   }
 
   #applyNullOperator(fb: FieldBuilder<TSchema>, op: '$isnull' | '$notnull', value: unknown): ConditionBuilder<TSchema> {
-    if (value !== undefined && typeof value !== 'boolean') {
-      throw new Error(`${op} accepts only a boolean or no value`)
-    }
     // { $isnull: false } means "is not null" and vice versa
     const wantNull = op === '$isnull' ? value !== false : value === false
     return wantNull ? fb.isNull() : fb.isNotNull()
@@ -312,9 +318,7 @@ export class ConditionBuilder<TSchema = Record<string, any>> {
   }
 
   #createGroup(type: 'and' | 'or', callback: (builder: ConditionBuilder<TSchema>) => void): ConditionBuilder<TSchema> {
-    if (this.#current.length >= ConditionBuilder.#MAX_NESTING_DEPTH) {
-      throw new Error(`Maximum nesting depth of ${ConditionBuilder.#MAX_NESTING_DEPTH} exceeded`)
-    }
+    requireLevel(MAX_NESTING_DEPTH - this.#current.length, MAX_NESTING_DEPTH, Error)
 
     const group: ConditionGroup = type === 'and' ? { $and: [] } : { $or: [] }
     const currentGroup = this.#getCurrentGroup()

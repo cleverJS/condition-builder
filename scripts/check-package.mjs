@@ -61,7 +61,7 @@ const construct = (name) => {
     new required[name]({ dialect: 'postgres' })
     return null
   } catch (error) {
-    return error.message
+    return String(error)
   }
 }
 const names = Object.keys(required)
@@ -94,7 +94,7 @@ function problemsOf(folder, missing, values, result) {
   }
   for (const [adapter, peer] of Object.entries(ADAPTERS)) {
     const error = result.errors[adapter]
-    const isRight = peer === missing ? error?.includes(`requires the "${peer}" package`) : error === null
+    const isRight = peer === missing ? error?.startsWith(`Error: ${adapter} requires the "${peer}" package`) : error === null
     if (!isRight) findings[`new ${adapter}()`] = error ?? 'no error, although the package is missing'
   }
   return Object.entries(findings).flatMap(([what, found]) => (found ? [`${what}: ${found}`] : []))

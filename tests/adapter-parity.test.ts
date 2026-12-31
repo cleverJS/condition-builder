@@ -138,7 +138,7 @@ const CASES: ICase[] = [
   ...KENDO.map(
     ([operator, field, value, matches]): ICase => ({
       name: `Kendo ${operator} ${JSON.stringify(value) ?? ''}`.trim(),
-      build: () => new KendoFilterAdapter().deserialize({ field, operator, value }).build(),
+      build: () => new KendoFilterAdapter().deserialize({ field, operator, value }, { fields: [field] }).build(),
       matches: (row) => matches(row[field]),
     })
   ),

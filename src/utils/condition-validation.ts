@@ -1,7 +1,10 @@
 import { Condition, ConditionGroup, ConditionItem } from '../builder/interfaces/types'
 
+import { ConditionInputError, ErrorClass } from './condition-input-error'
 import { ARRAY_OPS, BASIC_OPS, BETWEEN_OPS, COMPARISON_OPS, KNOWN_OPERATORS, NULL_OPS, PATTERN_OPS } from './operator-sets'
 import { isConditionGroup, isRangeValue, isSimpleValue } from './type-guards'
+
+export const MAX_NESTING_DEPTH = 50
 
 export { ARRAY_OPS, BASIC_OPS, BETWEEN_OPS, COMPARISON_OPS, KNOWN_OPERATORS, NULL_OPS, PATTERN_OPS }
 
@@ -22,16 +25,14 @@ export function normalizeOperator(op: string): string {
  */
 export function validateConditionItem(item: unknown, path = 'condition'): asserts item is ConditionItem {
   if (item === null || typeof item !== 'object' || Array.isArray(item)) {
-    throw new Error(`${path}: a condition item must be an object, got ${describe(item)}`)
+    throw new ConditionInputError(`${path}: a condition item must be an object, got ${describe(item)}`)
   }
   refuseItemWithGroup(item, path)
 
   const { field, op } = item as { field?: unknown; op?: unknown }
-  if (typeof field !== 'string' || field.trim().length === 0) {
-    throw new Error(`${path}: 'field' must be a non-empty string, got ${describe(field)}`)
-  }
+  validateFieldName(field, path)
   if (typeof op !== 'string' || !KNOWN_OPERATORS.has(op)) {
-    throw new Error(`${path} (field '${field}'): unknown operator ${describe(op)}`)
+    throw new ConditionInputError(`${path} (field '${field}'): unknown operator ${describe(op)}`)
   }
 
   const value = (item as { value?: unknown }).value
@@ -39,16 +40,52 @@ export function validateConditionItem(item: unknown, path = 'condition'): assert
 }
 
 /**
+ * Knex writes `*` without quotes. MikroORM reads `$exists`, `$some`, `$none` and `$every` as its operators, and version 7
+ * drops a condition on `__proto__`. The MySQL drivers that use sqlstring put values also into a `?` inside a quoted name,
+ * so a value could go on as SQL.
+ */
+export function validateFieldName(field: unknown, path: string, errorClass: ErrorClass = ConditionInputError): asserts field is string {
+  if (typeof field !== 'string' || field.trim().length === 0) {
+    throw new errorClass(`${path}: 'field' must be a non-empty string, got ${describe(field)}`)
+  }
+  if (field.startsWith('$') || /[*?]/.test(field) || field === '__proto__') {
+    throw new errorClass(`${path} (field '${field}'): a field name must not start with '$', contain '*' or '?', or be '__proto__'`)
+  }
+}
+
+/**
  * Validate a whole Condition tree: groups must contain exactly one of $and/$or
  * holding an array, and every leaf must be a valid ConditionItem.
  */
 export function validateCondition(condition: unknown, path = 'condition'): asserts condition is Condition {
+  checkDepth(condition)
+  validateNode(condition, path)
+}
+
+/** Comes before all code that walks or clones a tree, because there a deep one overflows the stack. */
+export function checkDepth(condition: unknown, levelsLeft = MAX_NESTING_DEPTH): void {
+  const { $and, $or } = (condition ?? {}) as ConditionGroup
+  for (const children of [$and, $or]) {
+    if (Array.isArray(children)) {
+      requireLevel(levelsLeft)
+      children.forEach((child) => checkDepth(child, levelsLeft - 1))
+    }
+  }
+}
+
+export function requireLevel(levelsLeft: number, max = MAX_NESTING_DEPTH, errorClass: ErrorClass = ConditionInputError): void {
+  if (levelsLeft < 1) {
+    throw new errorClass(`Maximum nesting depth of ${max} exceeded`)
+  }
+}
+
+function validateNode(condition: unknown, path: string): void {
   if (condition === null || typeof condition !== 'object' || Array.isArray(condition)) {
-    throw new Error(`${path}: a condition must be an object, got ${describe(condition)}`)
+    throw new ConditionInputError(`${path}: a condition must be an object, got ${describe(condition)}`)
   }
 
   if (isConditionGroup(condition as Condition)) {
-    validateGroup(condition, path)
+    validateGroup(condition as ConditionGroup, path)
   } else {
     validateConditionItem(condition, path)
   }
@@ -57,15 +94,15 @@ export function validateCondition(condition: unknown, path = 'condition'): asser
 function validateGroup(group: ConditionGroup, path: string): void {
   refuseItemWithGroup(group, path)
   if (group.$and !== undefined && group.$or !== undefined) {
-    throw new Error(`${path}: a condition group must contain either '$and' or '$or', not both`)
+    throw new ConditionInputError(`${path}: a condition group must contain either '$and' or '$or', not both`)
   }
 
   const key = group.$and !== undefined ? '$and' : '$or'
   const children: unknown = group[key]
   if (!Array.isArray(children)) {
-    throw new Error(`${path}.${key} must be an array, got ${describe(children)}`)
+    throw new ConditionInputError(`${path}.${key} must be an array, got ${describe(children)}`)
   }
-  children.forEach((child, index) => validateCondition(child, `${path}.${key}[${index}]`))
+  children.forEach((child, index) => validateNode(child, `${path}.${key}[${index}]`))
 }
 
 /** Code that checks only `field` would not see the group in the same object, and the group would run. */
@@ -73,7 +110,7 @@ function refuseItemWithGroup(condition: object, path: string): void {
   const { field, op } = condition as { field?: unknown; op?: unknown }
   if (isConditionGroup(condition as Condition) && (field ?? op ?? null) !== null) {
     const at = typeof field === 'string' ? `${path} (field '${field}')` : path
-    throw new Error(`${at}: a condition item must not contain '$and' or '$or'`)
+    throw new ConditionInputError(`${at}: a condition item must not contain '$and' or '$or'`)
   }
 }
 
@@ -98,7 +135,7 @@ export function pruneEmptyGroups(condition: Condition): Condition | null {
   }
 
   if (condition.$and !== undefined && condition.$or !== undefined) {
-    throw new Error("A condition group must contain either '$and' or '$or', not both")
+    throw new ConditionInputError("A condition group must contain either '$and' or '$or', not both")
   }
 
   const key = condition.$and !== undefined ? '$and' : '$or'
@@ -150,29 +187,29 @@ const VALUE_RULES: Array<{ ops: ReadonlySet<string>; valid: (value: unknown) => 
   { ops: BASIC_OPS, valid: isSimpleValue, requirement: 'a simple value (string|number|Date|boolean|null)' },
 ]
 
-function validateOperatorValue(op: string, value: unknown, path: string): void {
+export function validateOperatorValue(op: string, value: unknown, path: string, errorClass: ErrorClass = ConditionInputError): void {
   if (NULL_OPS.has(op)) {
     if (value !== undefined) {
-      throw new Error(`${path}: ${op} does not accept a value`)
+      throw new errorClass(`${path}: ${op} does not accept a value`)
     }
     return
   }
 
   if (value === undefined) {
-    throw new Error(`${path}: value is required for operator ${op}`)
+    throw new errorClass(`${path}: value is required for operator ${op}`)
   }
 
   for (const rule of VALUE_RULES) {
     if (rule.ops.has(op)) {
       if (!rule.valid(value)) {
-        throw new Error(`${path}: ${op} requires ${rule.requirement}`)
+        throw new errorClass(`${path}: ${op} requires ${rule.requirement}`)
       }
       return
     }
   }
 }
 
-function describe(value: unknown): string {
+export function describe(value: unknown): string {
   if (value === null) return 'null'
   if (Array.isArray(value)) return 'an array'
   switch (typeof value) {

@@ -31,7 +31,7 @@ export type { SimpleValue, SimpleValueArray, BetweenValue, ComparisonValue, Rang
 
 // Adapter options
 export type { SqlDialect, ISqlAdapterOptions } from './utils/dialect'
-export type { ISerializationOptions, IDeserializationOptions, FieldNameMapping } from './adapters'
+export type { ISerializationOptions, IDeserializationOptions, AllowedFields, FieldNameMapping } from './adapters'
 
 // Type system - operators
 export type {
@@ -47,4 +47,13 @@ export type {
 
 // Utilities: escape LIKE wildcards in user input, validate/normalize condition
 // trees at API boundaries, prune empty groups
-export { escapeLikeValue, isConditionGroup, mapFieldName, pruneEmptyGroups, validateCondition, validateConditionItem } from './utils'
+export {
+  ConditionInputError,
+  escapeLikeValue,
+  isConditionGroup,
+  mapFieldName,
+  pruneEmptyGroups,
+  resolveField,
+  validateCondition,
+  validateConditionItem,
+} from './utils'

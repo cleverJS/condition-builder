@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest'
 import {
   Condition,
   ConditionBuilder,
+  ConditionInputError,
   ConditionItem,
   isConditionGroup,
   KendoFilter,
@@ -116,7 +117,7 @@ const VALUES: Record<string, unknown> = {
   'a RegExp': /^a/,
 }
 
-// README, "Operators"
+// docs/building-conditions.md
 const COMPARABLE = ['text', 'a number', 'a Date']
 const LISTS = ['an empty array', 'one number', 'two numbers', 'three numbers']
 const ACCEPTS: Record<string, string[]> = {
@@ -175,8 +176,39 @@ it.each(SERIALIZERS)('%s does not normalize an operator, as from() does', (_adap
 })
 
 it.each(['$isnull', '$notnull'])('a descriptor takes only a boolean for %s', (op) => {
-  expect(() => ConditionBuilder.create({ f: { [op]: 'x' } } as never)).toThrow(`${op} accepts only a boolean`)
-  expect(() => ConditionBuilder.create({ f: { [op]: 0 } } as never)).toThrow(`${op} accepts only a boolean`)
+  const refusal = new Error(`condition (field 'f'): ${op} accepts only a boolean or no value`)
+  expect(() => ConditionBuilder.create({ f: { [op]: 'x' } } as never)).toThrow(refusal)
+  expect(() => ConditionBuilder.create({ f: { [op]: 0 } } as never)).toThrow(refusal)
+})
+
+describe('the builder takes the same values, but no empty list, and its error names the field', () => {
+  const NEED_A_VALUE = Object.entries(ACCEPTS).filter(([, accepted]) => !accepted.includes('no value'))
+
+  describe.each(NEED_A_VALUE)('%s', (op, accepted) => {
+    it.each(Object.entries(VALUES))('%s', (name, value) => {
+      const refusal = `condition (field 'f'): `
+      const ways = [
+        () => ConditionBuilder.create().where('f', op as never, value as never),
+        () => ConditionBuilder.create('f', op as never, value as never),
+        () => ConditionBuilder.create({ f: { [op]: value } } as never),
+      ]
+      for (const way of ways) {
+        if (accepted === LISTS && name === 'an empty array') {
+          expect(way).toThrow(new Error(`${refusal}${op === '$nin' ? '$notin' : op} requires a non-empty array`))
+        } else if (accepted.includes(name)) {
+          expect(way).not.toThrow()
+        } else {
+          expect(way).toThrow(expect.objectContaining({ name: 'Error', message: expect.stringContaining(refusal) }))
+        }
+      }
+    })
+  })
+
+  it('also in the short object form', () => {
+    expect(() => ConditionBuilder.create({ EntryId: undefined })).toThrow(
+      new Error("condition (field 'EntryId'): value is required for operator $eq")
+    )
+  })
 })
 
 const ITEM = raw('$eq', 1)
@@ -193,7 +225,7 @@ describe('an object that is an item and a group at once', () => {
     'an operator beside the group': { op: '$eq', $or: [OTHER] },
   }) as Array<[string, ConditionItem]>
   const refusal = (place: string, both: ConditionItem): Error =>
-    new Error(`${place}${'field' in both ? " (field 'f')" : ''}: a condition item must not contain '$and' or '$or'`)
+    new ConditionInputError(`${place}${'field' in both ? " (field 'f')" : ''}: a condition item must not contain '$and' or '$or'`)
 
   describe.each([
     ...ENTRANCES,
@@ -210,6 +242,109 @@ describe('an object that is an item and a group at once', () => {
       const nested = (): unknown => enter({ $or: [ITEM, { $and: [ITEM, both] }] })
       expect(nested).toThrow(refusal('condition.$or[1].$and[1]', both))
     })
+  })
+})
+
+describe('a tree has at most 50 levels of groups', () => {
+  /** Every group has two members, because build() removes a group of one. */
+  const tree = (levels: number, root: '$and' | '$or' = '$and'): Condition => {
+    let condition: Condition = ITEM
+    for (let level = levels; level > 0; level--) condition = { [level === 1 ? root : '$and']: [OTHER, condition] } as Condition
+    return condition
+  }
+  const TOO_DEEP = new ConditionInputError('Maximum nesting depth of 50 exceeded')
+
+  describe.each([...ENTRANCES, ['the constructor', (condition) => new ConditionBuilder(condition)] as Entrance])('%s', (_entrance, enter) => {
+    it('accepts 50 levels and refuses 51', () => {
+      expect(() => enter(tree(50))).not.toThrow()
+      expect(() => enter(tree(51))).toThrow(TOO_DEEP)
+      expect(() => enter({ $and: [OTHER, tree(50, '$or')] })).toThrow(TOO_DEEP)
+    })
+
+    it.each<[string, () => unknown]>([
+      ['100000 levels', () => tree(100_000)],
+      [
+        'a group that contains itself',
+        () => {
+          const group: Condition = { $and: [ITEM] }
+          group.$and!.push(group)
+          return group
+        },
+      ],
+      ['a deep $or beside an $and', () => ({ $and: [ITEM], $or: [tree(100_000)] })],
+      ['a deep group in an item', () => ({ ...ITEM, $or: [tree(100_000)] })],
+    ])('refuses %s without a stack overflow', (_name, make) => {
+      expect(() => enter(make() as Condition)).toThrow(TOO_DEEP)
+    })
+  })
+
+  it('from() counts the $and that it puts around an $or', () => {
+    expect(() => ConditionBuilder.from(tree(49, '$or'))).not.toThrow()
+    expect(() => ConditionBuilder.from(tree(50, '$or'))).toThrow(TOO_DEEP)
+  })
+
+  describe.each(ENTRANCES)('%s accepts the deepest tree that the builder makes', (_entrance, enter) => {
+    const nest = (builder: ConditionBuilder, groups: number, method: 'andGroup' | 'orGroup'): ConditionBuilder =>
+      groups === 0
+        ? builder.where('f').eq(1).where('g').eq(2)
+        : builder
+            .where('f')
+            .eq(1)
+            [method]((group) => nest(group, groups - 1, method))
+
+    it.each<[string, () => ConditionBuilder]>([
+      ['with andGroup()', () => nest(ConditionBuilder.create(), 49, 'andGroup')],
+      ['with orGroup()', () => nest(ConditionBuilder.create(), 49, 'orGroup')],
+      ['from an $and', () => ConditionBuilder.from(tree(50)).where('h').eq(3)],
+      ['from an $or', () => ConditionBuilder.from(tree(49, '$or')).where('h').eq(3)],
+      ['from an $or, with groups', () => nest(ConditionBuilder.from(tree(49, '$or')), 49, 'orGroup')],
+    ])('%s', (_name, build) => {
+      expect(() => enter(build().build())).not.toThrow()
+    })
+  })
+})
+
+describe('a field name that a database library reads in its own way', () => {
+  type NamedEntrance = [entrance: string, enter: (field: string) => unknown]
+  const DATA: NamedEntrance[] = [
+    ...ENTRANCES.map(([name, enter]): NamedEntrance => [name, (field) => enter({ field, op: '$eq', value: 1 })]),
+    ['the constructor', (field) => new ConditionBuilder({ field, op: '$eq', value: 1 })],
+    ['validateConditionItem()', (field) => validateConditionItem({ field, op: '$eq', value: 1 })],
+    ['addCondition()', (field) => ConditionBuilder.create().addCondition({ field, op: '$eq', value: 1 })],
+    ['the Kendo adapter', (field) => new KendoFilterAdapter().deserialize({ field, operator: 'eq', value: 1 }, { fields: '*' })],
+  ]
+  const CALLS: NamedEntrance[] = [
+    ['where(field).eq()', (field) => ConditionBuilder.create().where(field).eq(1)],
+    ['where(field, op, value)', (field) => ConditionBuilder.create().where(field, '$eq', 1)],
+    ['create(field, op, value)', (field) => ConditionBuilder.create(field, '$eq', 1)],
+  ]
+  const DESCRIPTORS: NamedEntrance[] = [
+    ['{ field: value }', (field) => ConditionBuilder.create({ [field]: 1 })],
+    ['{ field: { $gt: value } }', (field) => ConditionBuilder.create().where({ [field]: { $gt: 1 } })],
+    ['{ field: { op, value } }', (field) => ConditionBuilder.create({ [field]: { op: '$eq', value: 1 } })],
+  ]
+  const REFUSED = ['*', 'users.*', '*.id', 'a*b', '?', 'name??', 'a?b', '__proto__', '$', '$exists', '$some', '$none', '$every', '$id']
+  const GROUP_KEYS = ['$and', '$or']
+  const TABLE = [
+    ...DATA.map(([entrance, enter]) => ({ entrance, enter, refused: [...REFUSED, ...GROUP_KEYS], Kind: ConditionInputError })),
+    ...CALLS.map(([entrance, enter]) => ({ entrance, enter, refused: [...REFUSED, ...GROUP_KEYS], Kind: Error })),
+    ...DESCRIPTORS.map(([entrance, enter]) => ({ entrance, enter, refused: REFUSED, Kind: Error })),
+  ]
+
+  describe.each(TABLE)('$entrance', ({ enter, refused, Kind }) => {
+    it.each(refused)('refuses %s', (field) => {
+      expect(() => enter(field)).toThrow(
+        new Kind(`condition (field '${field}'): a field name must not start with '$', contain '*' or '?', or be '__proto__'`)
+      )
+    })
+
+    it.each(['users.id', 'price$', 'a$b', '_id', '_proto_', 'a.__proto__', '__PROTO__', 'constructor', 'toString'])('accepts %s', (field) => {
+      expect(() => enter(field)).not.toThrow()
+    })
+  })
+
+  it.each(GROUP_KEYS)('%s as a key of the object form is still a built condition in the wrong place', (key) => {
+    expect(() => ConditionBuilder.create({ [key]: [ITEM] } as never)).toThrow(/looks like a built Condition/)
   })
 })
 
@@ -274,7 +409,7 @@ describe.each(APPLIERS)('%s reads the condition again when it makes the query', 
     const item = { ...ITEM }
     const query = prepare({ $and: [OTHER, item] })
     Object.assign(item, change)
-    expect(query).toThrow(new Error(`condition.$and[1] (field 'f'): ${message}`))
+    expect(query).toThrow(new ConditionInputError(`condition.$and[1] (field 'f'): ${message}`))
   })
 })
 
@@ -372,7 +507,8 @@ it('49 nested groups are accepted and the 50th throws', () => {
 })
 
 describe('Kendo input', () => {
-  const parse = (filter: unknown) => (): unknown => new KendoFilterAdapter().deserialize(filter as KendoFilter)
+  const read = (filter: unknown): ConditionBuilder => new KendoFilterAdapter().deserialize(filter as KendoFilter, { fields: ['f', 'g'] })
+  const parse = (filter: unknown) => (): unknown => read(filter)
 
   it.each(['lt', 'lte', 'gt', 'gte', 'in'])('%s refuses a missing and a null value', (operator) => {
     expect(parse({ field: 'f', operator })).toThrow(/field 'f'/)
@@ -402,7 +538,7 @@ describe('Kendo input', () => {
     ['a field beside the group', { logic: 'or', filters: hidden, field: 'f' }],
     ['an operator beside the group', { logic: 'or', filters: hidden, operator: 'eq' }],
   ])('refuses %s', (_name, both) => {
-    const message = /^Kendo filter for field '.*' must not contain 'logic' and 'filters'$/
+    const message = /^Kendo filter (for field 'f'|with 'field' or 'operator') must not contain 'logic' and 'filters'$/
     expect(parse(both)).toThrow(message)
     expect(parse({ logic: 'and', filters: [leaf, both] })).toThrow(message)
   })
@@ -414,7 +550,7 @@ describe('Kendo input', () => {
     ['filters and a logic that is null', { ...leaf, logic: null, filters: hidden }],
     ['a logic and filters that are null', { ...leaf, logic: 'or', filters: null }],
   ])('a filter with %s beside it is read as the filter', (_name, filter) => {
-    expect(new KendoFilterAdapter().deserialize(filter as unknown as KendoFilter).build()).toEqual(ITEM)
+    expect(read(filter).build()).toEqual(ITEM)
   })
 
   it('a group without filters is refused', () => {
@@ -427,7 +563,7 @@ describe('Kendo input', () => {
       ['filters of a filter', { ...leaf, filters: absent }, ITEM],
       ['logic and filters of a filter', { ...leaf, logic: absent, filters: absent }, ITEM],
     ])('%s', (_name, filter, expected) => {
-      expect(new KendoFilterAdapter().deserialize(filter as KendoFilter).build()).toEqual(expected)
+      expect(read(filter).build()).toEqual(expected)
     })
   })
 })

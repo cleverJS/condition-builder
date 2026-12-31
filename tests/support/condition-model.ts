@@ -1,8 +1,8 @@
 import { ConditionItem, SqlDialect } from '../../src'
 
 /**
- * Rows of ordinary columns, and which of them a condition selects. Written from the README
- * ("Operators" and the behavioral contract below it), not from the adapters or their SQL.
+ * Rows of ordinary columns, and which of them a condition selects. Written from
+ * docs/building-conditions.md and docs/condition-format.md, not from the adapters or their SQL.
  */
 
 export interface IRow {

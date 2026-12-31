@@ -360,7 +360,7 @@ describe('ConditionBuilder', () => {
       ConditionBuilder.create()
         .where('field')
         .gt(undefined as any)
-    ).toThrow('Value is required for operator $gt')
+    ).toThrow("condition (field 'field'): value is required for operator $gt")
 
     // Null values for non-eq operators
     expect(() =>
@@ -664,7 +664,7 @@ describe('ConditionBuilder', () => {
     })
 
     it('throws on unknown operator in where(field, op, value)', () => {
-      expect(() => ConditionBuilder.create().where('field', '$bogus' as any, 123)).toThrow('Unknown operator: $bogus')
+      expect(() => ConditionBuilder.create().where('field', '$bogus' as any, 123)).toThrow("Unknown operator: $bogus (field 'field')")
     })
   })
 

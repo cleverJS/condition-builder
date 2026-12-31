@@ -87,6 +87,10 @@ const condition = ConditionBuilder.create()
 - Only the value types in "Operators Quick Reference" are allowed. Refused are, for example, `undefined`, a `bigint` (write `String(value)`), a `Buffer`, an object, an entity, and `null`, a boolean or a `Date` in a list. Instead of `$in`, write an `$or` group of `$eq`, with `$isnull` for `null`, but keep `$in: []` for a list that is empty: an empty `$or` group selects every row. Instead of `$notin`, write an `$and` group of `$ne`, and leave `null` out.
 - An expression or a subquery of a query builder is not a value of a condition. Put it into the query next to the adapter: `knex('files').modify(applyConditions).where('hash', buffer)`.
 - An object that is an item and a group at once, such as `{ field, op, value, $or: [...] }`, is refused.
+- A field name that starts with `$` or contains `*` is refused, because MikroORM and Knex read such names in their own way.
+- The check does not know which fields a client may use. For a Kendo filter, list them in `fields`. For a `Condition` that a client sends, check the names yourself.
+- More than 50 levels of groups are refused at every entrance.
+- Wrong content of a condition or a filter throws a `ConditionInputError` (extends `Error`): answer 400. A mistake in the call, such as a missing `fields` or `dialect`, throws a plain `Error`: do not turn it into a 400. `if (error instanceof ConditionInputError) return res.status(400).json({ message: error.message }); throw error`
 - `from()` and `addCondition()` normalize the operator (`$EQ` → `$eq`). The adapters refuse another spelling.
 - A group key that holds `undefined` counts as absent, so `{ $and: undefined }` throws. `{ $and: [] }` is an empty group and constrains nothing.
 
@@ -267,7 +271,7 @@ const builder = adapter.deserialize({
   field: 'name',
   operator: 'eq',
   value: 'John',
-})
+}, { fields: ['name'] })
 const condition = builder.build()
 
 // Composite filter
@@ -283,12 +287,31 @@ const builder2 = adapter.deserialize({
       ],
     },
   ],
-})
+}, { fields: ['category', 'price', 'onSale'] })
 
 // Continue building after deserialization
 builder2.where('deletedAt').isNull()
 const condition2 = builder2.build()
 ```
+
+**`fields` is required: the field names that a client may send.** Any other name throws. Without the list a client could filter by any column, such as `password_hash`, and learn its value from the rows that come back.
+
+```typescript
+{ fields: ['name', 'status'] }                      // these names
+{ fields: ['name', 'status', { EntryId: 'id' }] }   // three names, one is renamed
+{ fields: { EntryId: 'id', Name: 'name' } }         // the same as a map
+{ fields: ALLOWED }                                 // a ReadonlySet<string>
+{ fields: ['*', { EntryId: 'id' }] }                // any name, one is renamed
+{ fields: '*' }                                     // any name
+```
+
+- With `{ EntryId: 'id' }` the client sends `EntryId`. It may not send `id`, unless the list names it too: `['id', { EntryId: 'id' }]`.
+- `'*'` switches the protection off. Do not use it to silence the compiler: find out which fields the client needs. Never build the list from what the client sent.
+- For the field of a sort call `resolveField(name, fields)`: `resolveField('EntryId', ['name', { EntryId: 'id' }])` gives `'id'`, and a name that is not allowed throws a `ConditionInputError`. It does not check the direction.
+- The list does not limit values or rows. Add the conditions of the server after `deserialize()`: `builder.where('tenantId').eq(tenantId)`.
+- A mistake in the list throws on every call, also for an empty filter. `fieldMapping` is not an option of `deserialize()`: write the map as `fields`.
+
+`deserialize(filter, { fields: ['name'], maxDepth: 5, maxValues: 500 })` limits the filter. `maxDepth` counts levels of groups, 1 to 50, default 50: a group with a group in it has two levels. `maxValues` counts the values that the filter compares with, each value of an `in` list too, and has no default.
 
 Kendo operator mapping:
 
@@ -314,7 +337,7 @@ Pattern values are automatically escaped (`%`, `_`, `\` and `[`). The escaping i
 
 ## Field Mapping
 
-All adapters support a `fieldMapping` option to rename fields during serialization or deserialization.
+`deserialize()` renames by a map in `fields`, which is also the list of allowed fields. `serialize()` renames by `fieldMapping`, where unmapped fields pass through unchanged.
 
 ### Deserialization (external → internal)
 
@@ -322,12 +345,12 @@ All adapters support a `fieldMapping` option to rename fields during serializati
 const adapter = new KendoFilterAdapter()
 
 const condition = adapter.deserialize(kendoFilter, {
-  fieldMapping: {
+  fields: {
     user_id: 'userId',
     created_at: 'createdAt',
   },
 }).build()
-// Fields 'user_id' → 'userId', 'created_at' → 'createdAt'
+// Fields 'user_id' → 'userId', 'created_at' → 'createdAt'. Any other field throws
 ```
 
 ### Serialization (internal → external)
@@ -338,8 +361,8 @@ const condition = ConditionBuilder.create()
   .where('createdAt').gt('2023-01-01')
   .build()
 
-const adapter = new MikroOrmConditionAdapter({ dialect: 'postgres' })
-const where = adapter.serialize(condition, {
+const adapter = new KnexConditionAdapter({ dialect: 'postgres' })
+const applyConditions = adapter.serialize(condition, {
   fieldMapping: {
     userId: 'user_id',
     createdAt: 'created_at',
@@ -348,24 +371,24 @@ const where = adapter.serialize(condition, {
 // Fields 'userId' → 'user_id', 'createdAt' → 'created_at'
 ```
 
+For Knex and Kysely, map to column names. For MikroORM, map to the property names of the entity: a filter by a column name works there, but `orderBy` with the same name throws.
+
 ### Round-Trip (deserialize → serialize)
 
 ```typescript
 const kendoAdapter = new KendoFilterAdapter()
-const mikroAdapter = new MikroOrmConditionAdapter({ dialect: 'postgres' })
+const knexAdapter = new KnexConditionAdapter({ dialect: 'postgres' })
 
-// 1. Kendo filter → internal condition (remap API fields → internal)
+// 1. Kendo filter → internal condition (remap API fields → internal, refuse the others)
 const condition = kendoAdapter.deserialize(kendoFilter, {
-  fieldMapping: { user_id: 'userId', email_address: 'emailAddress' },
+  fields: { user_id: 'userId', created_at: 'createdAt' },
 }).build()
 
-// 2. Internal condition → MikroORM query (remap internal → DB columns)
-const where = mikroAdapter.serialize(condition, {
-  fieldMapping: { userId: 'user_id', emailAddress: 'email_address' },
+// 2. Internal condition → Knex query (remap internal → DB columns)
+const applyConditions = knexAdapter.serialize(condition, {
+  fieldMapping: { userId: 'owner_id', createdAt: 'created' },
 })
 ```
-
-Unmapped fields pass through unchanged.
 
 ## Custom Adapters
 
@@ -393,20 +416,20 @@ class MySerializer implements IConditionSerializer<MyQueryFormat> {
 
 ```typescript
 import type { IConditionDeserializer, IDeserializationOptions } from '@cleverjs/condition-builder'
-import { ConditionBuilder } from '@cleverjs/condition-builder'
+import { ConditionBuilder, KendoFilterAdapter } from '@cleverjs/condition-builder'
 
 class MyDeserializer implements IConditionDeserializer<MyFilterFormat> {
-  public deserialize(input: MyFilterFormat, options?: IDeserializationOptions): ConditionBuilder {
-    const builder = ConditionBuilder.create()
-
-    // Parse your input format and call builder methods:
+  public deserialize(input: MyFilterFormat, options: IDeserializationOptions): ConditionBuilder {
+    // toKendoFilter() is yours. The Kendo adapter then checks and renames the fields by options.fields.
+    //
+    // If your format does not fit into a Kendo filter, call the builder methods yourself:
     // - builder.where('field').eq(value)
     // - builder.orGroup(g => g.where(...).where(...))
     // - builder.addCondition({ field, op, value })
+    // Then take every name from resolveField(name, options.fields): nothing else checks it for you.
     //
-    // Apply options.fieldMapping to remap field names if provided.
-
-    return builder  // Return the builder (not .build()), so callers can continue chaining
+    // Return the builder (not .build()), so callers can continue chaining.
+    return new KendoFilterAdapter().deserialize(toKendoFilter(input), options)
   }
 }
 ```
@@ -418,7 +441,7 @@ import type { IConditionAdapter } from '@cleverjs/condition-builder'
 
 class MyAdapter implements IConditionAdapter<MyFormat> {
   public serialize(condition: Condition, options?: ISerializationOptions): MyFormat { /* ... */ }
-  public deserialize(input: MyFormat, options?: IDeserializationOptions): ConditionBuilder { /* ... */ }
+  public deserialize(input: MyFormat, options: IDeserializationOptions): ConditionBuilder { /* ... */ }
 }
 ```
 
@@ -521,5 +544,5 @@ import type { IConditionSerializer, IConditionDeserializer, IConditionAdapter, I
 import type { WhereDescriptor } from '@cleverjs/condition-builder'
 
 // Adapter options
-import type { SqlDialect, ISqlAdapterOptions, ISerializationOptions } from '@cleverjs/condition-builder'
+import type { SqlDialect, ISqlAdapterOptions, ISerializationOptions, IDeserializationOptions, AllowedFields } from '@cleverjs/condition-builder'
 ```
