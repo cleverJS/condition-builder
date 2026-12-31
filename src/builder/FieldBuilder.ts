@@ -1,7 +1,7 @@
 import { deepClone, NULL_OPS, validateFieldName, validateOperatorValue } from '../utils'
 
 import { ConditionBuilder } from './ConditionBuilder'
-import { ConditionItem, Operator, Range, SimpleValue, SimpleValueArray } from './interfaces/types'
+import { BasicValue, ConditionItem, Operator, Range, SimpleValue, SimpleValueArray } from './interfaces/types'
 
 export class FieldBuilder<TSchema = Record<string, any>> {
   readonly #parent: ConditionBuilder<TSchema>
@@ -16,10 +16,10 @@ export class FieldBuilder<TSchema = Record<string, any>> {
   }
 
   // Comparison operators
-  public eq(value: SimpleValue): ConditionBuilder<TSchema> {
+  public eq(value: BasicValue): ConditionBuilder<TSchema> {
     return this.#createCondition('$eq', value)
   }
-  public ne(value: SimpleValue): ConditionBuilder<TSchema> {
+  public ne(value: BasicValue): ConditionBuilder<TSchema> {
     return this.#createCondition('$ne', value)
   }
   public gt(value: Exclude<SimpleValue, boolean | null>): ConditionBuilder<TSchema> {
@@ -84,6 +84,11 @@ export class FieldBuilder<TSchema = Record<string, any>> {
     // addCondition() makes the same checks on its own clone, but for data. So nothing may be left for it to refuse
     validateFieldName(this.#field, 'condition', Error)
     validateOperatorValue(op, value, path, Error)
+    // Only $eq and $ne come here with null. A forgotten value looks the same as a wish for IS NULL. In data null keeps that meaning
+    if (value === null) {
+      const hint = op === '$eq' ? 'For IS NULL use isNull(), or { $isnull: true }' : 'For IS NOT NULL use isNotNull(), or { $notnull: true }'
+      throw new Error(`${path}: ${op} does not accept null. ${hint} in the object form`)
+    }
     if (Array.isArray(value) && value.length === 0) {
       throw new Error(`${path}: ${op} requires a non-empty array`)
     }

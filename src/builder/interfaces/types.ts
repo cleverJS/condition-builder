@@ -3,6 +3,7 @@ export type SimpleValue = string | number | Date | boolean | null
 export type SimpleValueArray = Array<string | number>
 export type BetweenValue = [string | number | Date, string | number | Date]
 export type ComparisonValue = Exclude<SimpleValue, boolean | null>
+export type BasicValue = Exclude<SimpleValue, null>
 
 export type Operator = BasicOperator | ComparisonOperator | PatternOperator | ArrayOperator | BetweenOperator | NullOperator
 
@@ -14,11 +15,11 @@ export type ArrayOperator = '$in' | '$notin' | '$nin'
 export type BetweenOperator = '$between' | '$notbetween'
 export type NullOperator = '$isnull' | '$notnull'
 
-// Map each operator to its allowed value type
+// Map each operator to the value type that the builder takes
 export interface OperatorValueType {
   // Basic operators
-  $eq: SimpleValue
-  $ne: SimpleValue
+  $eq: BasicValue
+  $ne: BasicValue
   // Comparison operators
   $gt: ComparisonValue
   $gte: ComparisonValue

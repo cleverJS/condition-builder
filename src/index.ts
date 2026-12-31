@@ -27,7 +27,7 @@ export { ConditionBuilder, CB, FieldBuilder, ConditionGroup, ConditionItem, Cond
 export type { WhereDescriptor } from './builder/interfaces/descriptors'
 
 // Type system - value types
-export type { SimpleValue, SimpleValueArray, BetweenValue, ComparisonValue, Range } from './builder/interfaces/types'
+export type { SimpleValue, SimpleValueArray, BasicValue, BetweenValue, ComparisonValue, Range } from './builder/interfaces/types'
 
 // Adapter options
 export type { SqlDialect, ISqlAdapterOptions } from './utils/dialect'

@@ -94,7 +94,7 @@ describe('ConditionBuilder', () => {
       tags: ['x', 'y'],
       range: { op: '$between', value: [1, 2] },
       email: { op: '$ilike', value: '%@ex' },
-      active: null,
+      active: { $isnull: true },
     })
 
     expect(cb.build()).toEqual({
@@ -105,7 +105,7 @@ describe('ConditionBuilder', () => {
         { field: 'tags', op: '$in', value: ['x', 'y'] },
         { field: 'range', op: '$between', value: [1, 2] },
         { field: 'email', op: '$ilike', value: '%@ex' },
-        { field: 'active', op: '$eq', value: null },
+        { field: 'active', op: '$isnull' },
       ],
     })
   })
@@ -118,7 +118,7 @@ describe('ConditionBuilder', () => {
       tags: ['x', 'y'],
       range: { op: '$between', value: [1, 2] },
       email: { op: '$ilike', value: '%@ex' },
-      active: null,
+      active: { $isnull: true },
     })
 
     expect(cb.build()).toEqual({
@@ -129,7 +129,7 @@ describe('ConditionBuilder', () => {
         { field: 'tags', op: '$in', value: ['x', 'y'] },
         { field: 'range', op: '$between', value: [1, 2] },
         { field: 'email', op: '$ilike', value: '%@ex' },
-        { field: 'active', op: '$eq', value: null },
+        { field: 'active', op: '$isnull' },
       ],
     })
   })

@@ -18,10 +18,10 @@ export function normalizeOperator(op: string): string {
 }
 
 /**
- * Validate a single ConditionItem. Unlike the fluent FieldBuilder API, empty arrays
- * for $in/$notin are accepted here: deserialized input (e.g. an empty multi-select
- * filter) legitimately produces them, and adapters serialize them as always-false
- * (or always-true for $notin).
+ * Validate a single ConditionItem. Data may hold two values that the fluent FieldBuilder API refuses:
+ * - an empty array for $in/$notin: deserialized input (e.g. an empty multi-select filter)
+ *   legitimately produces it, and adapters serialize it as always-false (or always-true for $notin)
+ * - null for $eq/$ne: stored conditions hold it, and adapters serialize it as IS NULL/IS NOT NULL
  */
 export function validateConditionItem(item: unknown, path = 'condition'): asserts item is ConditionItem {
   if (item === null || typeof item !== 'object' || Array.isArray(item)) {
@@ -102,7 +102,10 @@ function validateGroup(group: ConditionGroup, path: string): void {
   if (!Array.isArray(children)) {
     throw new ConditionInputError(`${path}.${key} must be an array, got ${describe(children)}`)
   }
-  children.forEach((child, index) => validateNode(child, `${path}.${key}[${index}]`))
+  // forEach() skips the holes of a list, and pruneEmptyGroups() then drops them
+  for (const [index, child] of children.entries()) {
+    validateNode(child, `${path}.${key}[${index}]`)
+  }
 }
 
 /** Code that checks only `field` would not see the group in the same object, and the group would run. */
@@ -126,8 +129,8 @@ export function validateAndPrune(condition: Condition): Condition | null {
 
 /**
  * Remove empty groups from a condition tree. An empty group is a no-op by contract:
- * it neither matches everything nor nothing, it simply does not constrain the query.
- * Returns null when the whole tree is empty. Never mutates the input.
+ * it does not constrain the query. Returns null when the whole tree is empty: a query
+ * with such a condition selects every row. Never mutates the input.
  */
 export function pruneEmptyGroups(condition: Condition): Condition | null {
   if (!isConditionGroup(condition)) {

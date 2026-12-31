@@ -57,6 +57,9 @@ type Case = [name: string, run: () => unknown]
 const READS_DATA: Case[] = [
   ['from(): no item', () => from({})],
   ['from(): no condition', () => from([])],
+  ['from(): a forgotten condition', () => from(undefined)],
+  ['from() without an argument', () => (ConditionBuilder.from as () => unknown)()],
+  ['from(): a hole in a group', () => from({ $or: [ITEM, , ITEM] })],
   ['from(): an unknown operator', () => from({ ...ITEM, op: '$bogus' })],
   ['from(): a refused name', () => from({ ...ITEM, field: 'users.*' })],
   ['from(): a wrong value', () => from({ ...ITEM, value: {} })],
@@ -69,6 +72,7 @@ const READS_DATA: Case[] = [
   ['from(): an item and a group', () => from({ ...ITEM, $or: [ITEM] })],
   ['from(): too deep', () => from(TOO_DEEP)],
   ['the constructor', () => new ConditionBuilder({} as Condition)],
+  ['the constructor: a forgotten condition', () => new ConditionBuilder(undefined as never)],
   ['addCondition(): a wrong value', () => add({ ...ITEM, value: undefined })],
   ['addCondition(): a refused name', () => add({ ...ITEM, field: '$exists' })],
   ['addCondition(): a value that cannot be cloned', () => add({ ...ITEM, value: () => 1 })],
@@ -86,6 +90,7 @@ const READS_DATA: Case[] = [
   ['Kendo: a refused name', () => kendo({ ...LEAF, field: 'f??' }, { fields: '*' })],
   ['Kendo: no filter', () => kendo(null)],
   ['Kendo: null in a group', () => kendo({ logic: 'and', filters: [null] })],
+  ['Kendo: a hole in a group', () => kendo({ logic: 'and', filters: [LEAF, , LEAF] })],
   ['Kendo: no field', () => kendo({ operator: 'eq', value: 1 })],
   ['Kendo: no operator', () => kendo({ field: 'f', value: 1 })],
   ['Kendo: an unknown operator', () => kendo({ ...LEAF, operator: 'near' })],
@@ -107,6 +112,13 @@ const WRITTEN_IN_CODE: Case[] = [
       ConditionBuilder.create()
         .where('f')
         .eq(undefined as never),
+  ],
+  [
+    'where(field).eq(null)',
+    () =>
+      ConditionBuilder.create()
+        .where('f')
+        .eq(null as never),
   ],
   [
     'where(field).gt(null)',
@@ -141,19 +153,25 @@ const WRITTEN_IN_CODE: Case[] = [
   ['where() with a built condition', () => where({ $or: [ITEM] })],
   ['where(field, op, value): no value', () => where('f', '$eq', undefined)],
   ['where(field, op, value): an unknown operator', () => where('f', '$bogus', 1)],
+  ['where(field, op, value): a forgotten operator', () => where('f', undefined, 1)],
   ['where(field, op, value): no range', () => where('f', '$between', [1])],
   ['where(field, op, value): no boolean', () => where('f', '$isnull', 'x')],
   ['where(field, op, value): a value that cannot be cloned', () => where('f', '$in', PROXY)],
+  ['create() with a forgotten object', () => create(undefined)],
+  ['create() with a forgotten field', () => create(undefined, '$eq', 1)],
   ['create() with a field only', () => create('f')],
   ['create() with a built condition', () => create(ITEM)],
   ['create(field, op, value): a value nested too deep to be cloned', () => create('f', '$eq', DEEP_VALUE)],
   ['the object form: a wrong value', () => create({ f: undefined })],
+  ['the object form: null', () => create({ f: null })],
   ['the object form: a refused name', () => create({ $exists: 1 })],
   ['the object form: a value that cannot be cloned', () => create({ f: () => 1 })],
   ['the object form of where(): a value that cannot be cloned', () => where({ f: () => 1 })],
   ['the object form: an empty object', () => create({ f: {} })],
   ['the object form: an unknown key', () => create({ f: { bogus: 1 } })],
   ['the object form: `op` is no text', () => create({ f: { op: 1 } })],
+  ['the object form: a forgotten flag', () => create({ f: { $isnull: undefined } })],
+  ['the object form: an operator key beside `op`', () => create({ f: { op: '$gte', value: 1, $lte: 2 } })],
   ['the object form: `op` without a value', () => create({ f: { op: '$eq' } })],
   ['andGroup(): too deep', () => nestGroups('andGroup')],
   ['orGroup(): too deep', () => nestGroups('orGroup')],

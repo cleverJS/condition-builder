@@ -124,6 +124,10 @@ try {
   if (!existsSync(join(temp, 'package/dist/index.js'))) throw new Error('the package has no dist/index.js: run `pnpm build` first')
 
   console.log(`${NAME}@${version}`)
+  // `removeComments` in a tsconfig takes every comment out of the types, and no other check notices
+  const registry = readFileSync(join(temp, 'package/dist/types/adapters/ConditionAdapterRegistry.d.ts'), 'utf8')
+  failed = !/@deprecated[^/]*\*\/\s*static getInstance\(/.test(registry)
+  console.log(`${failed ? 'FAILED' : 'ok'}: the types say that getInstance() is deprecated`)
   for (const missing of ['nothing', ...PEERS]) {
     const folder = join(temp, 'without', missing)
     const installed = PEERS.filter((peer) => peer !== missing)

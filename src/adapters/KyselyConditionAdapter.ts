@@ -16,17 +16,11 @@ try {
   kyselyAvailable = false
 }
 
+// QB is intentionally unconstrained to avoid Kysely's invariant generics
+// (e.g. `WhereInterface<DB, TB>`) leaking into the public type.
 /**
- * Adapter to convert Condition to a Kysely-compatible applier.
- *
- * Like KnexConditionAdapter, this returns a function that applies the conditions
- * to an existing query builder, since a Kysely query builder cannot exist without
- * a `Kysely<DB>` instance and a target table.
- *
- * The applier is generic over any builder with a `.where()` method
- * (SelectQueryBuilder, UpdateQueryBuilder, DeleteQueryBuilder).
- * QB is intentionally unconstrained to avoid Kysely's invariant generics
- * (e.g. `WhereInterface<DB, TB>`) leaking into the public type.
+ * Adds the condition to a Kysely query. It is a function, because a query needs a `Kysely<DB>` instance and a table.
+ * It takes any builder with a `.where()` method (SelectQueryBuilder, UpdateQueryBuilder, DeleteQueryBuilder).
  */
 export type KyselyConditionApplier = <QB>(qb: QB) => QB
 
@@ -129,9 +123,8 @@ export class KyselyConditionAdapter implements IConditionSerializer<KyselyCondit
    * ILIKE is written for 'postgres'; the other dialects have no ILIKE, so LIKE
    * is used and case-insensitivity relies on the column collation (same as the
    * Knex adapter).
-   * Caveat: MySQL's server-side prepared statements reject a placeholder in
-   * ESCAPE (error 1210); Kysely's default MysqlDialect uses the text protocol
-   * and is unaffected.
+   * In the SQL mode NO_BACKSLASH_ESCAPES, MySQL refuses the clause (error 1210), because
+   * the driver writes the backslash twice when it puts the values into the SQL text.
    */
   #buildPattern(field: string, op: string, value: string): KyselyBoolExpression {
     const { negated, like } = likeOperator(op, this.#dialect)

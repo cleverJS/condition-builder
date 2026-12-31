@@ -13,12 +13,7 @@ try {
   knexAvailable = false
 }
 
-/**
- * Adapter to convert Condition to Knex QueryBuilder
- *
- * Note: This adapter returns a function that applies conditions to a Knex QueryBuilder,
- * since we can't create a QueryBuilder without a Knex instance and table name.
- */
+/** Adds the condition to a Knex query. It is a function, because a query needs a Knex instance and a table name. */
 export type KnexConditionApplier = (qb: Knex.QueryBuilder) => Knex.QueryBuilder
 
 const KNEX_COMPARISON_OPS: Record<string, string> = {
@@ -40,7 +35,7 @@ const CLIENT_DIALECTS: ReadonlyMap<unknown, SqlDialect> = new Map<unknown, SqlDi
 ])
 
 /**
- * Adapter to convert ConditionGroup to Knex QueryBuilder conditions
+ * Adapter to convert ConditionGroup or ConditionItem to Knex QueryBuilder conditions
  */
 export class KnexConditionAdapter implements IConditionSerializer<KnexConditionApplier> {
   readonly #dialect: SqlDialect
@@ -164,9 +159,8 @@ export class KnexConditionAdapter implements IConditionSerializer<KnexConditionA
    * every dialect — SQLite and MSSQL have no default escape character.
    * ILIKE is native on PostgreSQL-family dialects; elsewhere LIKE is used and
    * case-insensitivity relies on the column collation (same as Knex's whereILike).
-   * Caveat: MySQL's server-side prepared statements reject a placeholder in
-   * ESCAPE (error 1210); the default mysql/mysql2 clients use the text protocol
-   * and are unaffected.
+   * In the SQL mode NO_BACKSLASH_ESCAPES, MySQL refuses the clause (error 1210), because
+   * the driver writes the backslash twice when it puts the values into the SQL text.
    */
   #applyPattern(qb: Knex.QueryBuilder, field: string, op: string, value: string, useOr: boolean): Knex.QueryBuilder {
     const { negated, like } = likeOperator(op, this.#dialect)

@@ -1,15 +1,12 @@
 import { Condition, ConditionBuilder } from '../../builder'
 
 /**
- * Field name mapping configuration
- * Maps internal field names to external field names and vice versa
+ * Renames fields: a key becomes its value.
+ * For `serialize()` the key is the field in the condition, and the value is the column.
+ * In the `fields` of `deserialize()` the key is the name that the client sends, and the value is the field in the condition.
  *
  * @example
- * const mapping: FieldNameMapping = {
- *   // internal -> external
- *   userId: 'user_id',
- *   createdAt: 'created_at'
- * }
+ * const columns: FieldNameMapping = { userId: 'user_id', createdAt: 'created_at' }
  */
 export type FieldNameMapping = Record<string, string>
 
@@ -17,10 +14,7 @@ export type FieldNameMapping = Record<string, string>
  * Options for serialization
  */
 export interface ISerializationOptions {
-  /**
-   * Maps internal field names to external field names
-   * Used during serialization to transform field names
-   */
+  /** The column for a field of the condition. A field that is not in the map keeps its name. */
   fieldMapping?: FieldNameMapping
 }
 
@@ -37,10 +31,14 @@ export type AllowedFields = '*' | ReadonlyArray<string | FieldNameMapping> | Rea
  * Options for deserialization
  */
 export interface IDeserializationOptions {
+  /** The names that this client may filter by. A filter with any other field throws. */
   fields: AllowedFields
   /** How many levels of groups the client's filter may have: 50 at most, which is also the default. */
   maxDepth?: number
-  /** How many values the client's filter may compare with. Each value of a list counts. A test without a value and an empty list count as one. */
+  /**
+   * How many values the client's filter may compare with. There is no limit without this option.
+   * Each value of a list counts. A test without a value and an empty list count as one.
+   */
   maxValues?: number
 }
 

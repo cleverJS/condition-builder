@@ -2,6 +2,7 @@ import {
   BETWEEN_OPS,
   checkDepth,
   deepClone,
+  describe,
   isConditionGroup,
   KNOWN_OPERATORS,
   MAX_NESTING_DEPTH,
@@ -20,6 +21,7 @@ import { WhereDescriptor } from './interfaces/descriptors'
 import {
   ArrayOperator,
   BasicOperator,
+  BasicValue,
   BetweenOperator,
   BetweenValue,
   ComparisonOperator,
@@ -29,7 +31,6 @@ import {
   ConditionItem,
   NullOperator,
   PatternOperator,
-  SimpleValue,
   SimpleValueArray,
 } from './interfaces/types'
 
@@ -41,23 +42,25 @@ export class ConditionBuilder<TSchema = Record<string, any>> {
     return MAX_NESTING_DEPTH
   }
 
-  public constructor(initialCondition?: Condition) {
-    if (initialCondition) {
+  public constructor(...args: [] | [initialCondition: Condition]) {
+    // The number of arguments, not the value: an empty condition selects every row, so a forgotten one must not become empty
+    if (args.length === 0) {
+      this.#root = { $and: [] }
+    } else {
+      const [initialCondition] = args
       // An $or root gets a level more below, and the builder must not make a tree that is too deep for the adapters
-      checkDepth(initialCondition, MAX_NESTING_DEPTH - ((initialCondition as ConditionGroup).$or ? 1 : 0))
+      checkDepth(initialCondition, MAX_NESTING_DEPTH - ((initialCondition as ConditionGroup | undefined)?.$or ? 1 : 0))
       const cloned = deepClone(initialCondition)
       normalizeConditionOperators(cloned)
       validateCondition(cloned)
       this.#root = isConditionGroup(cloned) && !cloned.$or ? cloned : { $and: [cloned] }
-    } else {
-      this.#root = { $and: [] }
     }
     this.#current = [this.#root]
   }
 
   public static create<TSchema = Record<string, any>>(): ConditionBuilder<TSchema>
   public static create<TSchema = Record<string, any>>(obj: WhereDescriptor<TSchema>): ConditionBuilder<TSchema>
-  public static create<TSchema = Record<string, any>>(field: keyof TSchema & string, op: BasicOperator, value: SimpleValue): ConditionBuilder<TSchema>
+  public static create<TSchema = Record<string, any>>(field: keyof TSchema & string, op: BasicOperator, value: BasicValue): ConditionBuilder<TSchema>
   public static create<TSchema = Record<string, any>>(
     field: keyof TSchema & string,
     op: ComparisonOperator,
@@ -74,30 +77,37 @@ export class ConditionBuilder<TSchema = Record<string, any>> {
     op: BetweenOperator,
     value: BetweenValue
   ): ConditionBuilder<TSchema>
-  public static create<TSchema = Record<string, any>>(field: keyof TSchema & string, op: NullOperator, value?: boolean): ConditionBuilder<TSchema>
-  public static create<TSchema = Record<string, any>>(arg?: unknown, op?: string, value?: unknown): ConditionBuilder<TSchema> {
+  public static create<TSchema = Record<string, any>>(
+    field: keyof TSchema & string,
+    op: NullOperator,
+    ...value: [] | [value: boolean]
+  ): ConditionBuilder<TSchema>
+  public static create<TSchema = Record<string, any>>(...args: [arg?: unknown, op?: string, value?: unknown]): ConditionBuilder<TSchema> {
     const builder = new ConditionBuilder<TSchema>()
 
-    if (arg === undefined) {
+    if (args.length === 0) {
       return builder
     }
 
+    const [arg, op, value] = args
     if (ConditionBuilder.#isWhereDescriptor(arg)) {
       ConditionBuilder.#assertNotConditionShape(arg)
       return builder.#handleWhereDescriptor(deepClone(arg, Error) as WhereDescriptor<TSchema>)
     }
 
-    if (typeof arg === 'string' && arg.length > 0 && op !== undefined) {
+    if (typeof arg === 'string' && arg.length > 0 && args.length > 1) {
       return builder.#handleOperatorCondition(arg, op, deepClone(value, Error))
     }
 
-    throw new Error('Invalid arguments for ConditionBuilder.create(): expected no arguments, a descriptor object, or (field, operator, value)')
+    throw new Error(
+      `Invalid arguments for ConditionBuilder.create(): expected no arguments, a descriptor object, or (field, operator, value), got ${describe(arg)}`
+    )
   }
 
   /**
    * Create a ConditionBuilder from an existing ConditionGroup or ConditionItem.
    * The condition is cloned, operators are normalized to canonical form and the
-   * whole tree is validated.
+   * whole tree is validated. A missing condition throws too: create() starts an empty builder.
    */
   public static from<TSchema = Record<string, any>>(condition: Condition): ConditionBuilder<TSchema> {
     return new ConditionBuilder<TSchema>(condition)
@@ -105,23 +115,23 @@ export class ConditionBuilder<TSchema = Record<string, any>> {
 
   public where(field: keyof TSchema & string): FieldBuilder<TSchema>
   public where(obj: WhereDescriptor<TSchema>): ConditionBuilder<TSchema>
-  public where(field: keyof TSchema & string, op: BasicOperator, value: SimpleValue): ConditionBuilder<TSchema>
+  public where(field: keyof TSchema & string, op: BasicOperator, value: BasicValue): ConditionBuilder<TSchema>
   public where(field: keyof TSchema & string, op: ComparisonOperator, value: ComparisonValue): ConditionBuilder<TSchema>
   public where(field: keyof TSchema & string, op: PatternOperator, value: string): ConditionBuilder<TSchema>
   public where(field: keyof TSchema & string, op: ArrayOperator, value: SimpleValueArray): ConditionBuilder<TSchema>
   public where(field: keyof TSchema & string, op: BetweenOperator, value: BetweenValue): ConditionBuilder<TSchema>
-  public where(field: keyof TSchema & string, op: NullOperator, value?: boolean): ConditionBuilder<TSchema>
+  public where(field: keyof TSchema & string, op: NullOperator, ...value: [] | [value: boolean]): ConditionBuilder<TSchema>
   public where(
-    arg: (keyof TSchema & string) | WhereDescriptor<TSchema>,
-    op?: string,
-    value?: unknown
+    ...args: [arg: (keyof TSchema & string) | WhereDescriptor<TSchema>, op?: string, value?: unknown]
   ): ConditionBuilder<TSchema> | FieldBuilder<TSchema> {
+    const [arg, op, value] = args
     if (ConditionBuilder.#isWhereDescriptor(arg)) {
       ConditionBuilder.#assertNotConditionShape(arg)
       return this.#handleWhereDescriptor(deepClone(arg, Error))
     }
 
-    if (op === undefined) {
+    // Not a test for undefined: with a forgotten operator the condition would be lost without an error
+    if (args.length < 2) {
       return new FieldBuilder<TSchema>(this, arg)
     }
 
@@ -198,7 +208,7 @@ export class ConditionBuilder<TSchema = Record<string, any>> {
   #handleWhereDescriptor(descriptor: WhereDescriptor<TSchema>): ConditionBuilder<TSchema> {
     Object.entries(descriptor).forEach(([key, value]) => {
       if (this.#isSimpleValue(value)) {
-        new FieldBuilder<TSchema>(this, key).eq(value)
+        new FieldBuilder<TSchema>(this, key).eq(value as BasicValue)
         return
       }
 
@@ -213,11 +223,11 @@ export class ConditionBuilder<TSchema = Record<string, any>> {
     return this
   }
 
-  #handleOperatorCondition(field: string, op: string, value: unknown): ConditionBuilder<TSchema> {
-    const canonical = normalizeOperator(op)
-    if (!KNOWN_OPERATORS.has(canonical)) {
-      throw new Error(`Unknown operator: ${op} (field '${field}')`)
+  #handleOperatorCondition(field: string, op: unknown, value: unknown): ConditionBuilder<TSchema> {
+    if (typeof op !== 'string' || !KNOWN_OPERATORS.has(normalizeOperator(op))) {
+      throw new Error(`Unknown operator: ${String(op)} (field '${field}')`)
     }
+    const canonical = normalizeOperator(op)
     if (BETWEEN_OPS.has(canonical)) {
       validateOperatorValue(canonical, value, `condition (field '${field}')`, Error)
     }
@@ -230,9 +240,9 @@ export class ConditionBuilder<TSchema = Record<string, any>> {
   #applyOperator(fb: FieldBuilder<TSchema>, op: string, value: unknown): ConditionBuilder<TSchema> {
     switch (op) {
       case '$eq':
-        return fb.eq(value as SimpleValue)
+        return fb.eq(value as BasicValue)
       case '$ne':
-        return fb.ne(value as SimpleValue)
+        return fb.ne(value as BasicValue)
       case '$gt':
         return fb.gt(value as ComparisonValue)
       case '$gte':
@@ -293,6 +303,10 @@ export class ConditionBuilder<TSchema = Record<string, any>> {
         if (!KNOWN_OPERATORS.has(canonical)) {
           throw new Error(`Invalid operator key '${opKey}' for field '${key}'`)
         }
+        // $isnull and $notnull do without a value elsewhere, but here a forgotten one would count as true
+        if (opValue === undefined) {
+          throw new Error(`condition (field '${key}'): value is required for operator ${canonical}`)
+        }
         this.#handleOperatorCondition(key, canonical, opValue)
       }
     }
@@ -308,6 +322,13 @@ export class ConditionBuilder<TSchema = Record<string, any>> {
   #handleExplicitOperatorDescriptor(key: string, value: Record<string, unknown>): void {
     if (typeof value.op !== 'string') {
       throw new Error(`Operator must be a string in explicit operator format for field '${key}'`)
+    }
+    // Only keys that look like an operator: a whole item, { [item.field]: item }, may hold others
+    const lost = Object.keys(value).find((name) => name.startsWith('$') || KNOWN_OPERATORS.has(normalizeOperator(name)))
+    if (lost !== undefined) {
+      throw new Error(
+        `condition (field '${key}'): '${lost}' must not stand beside 'op'. Write each operator as a key, such as { $gte: 18, $lte: 65 }`
+      )
     }
     const canonical = normalizeOperator(value.op)
     // Null operators are the only ones that work without a value

@@ -159,6 +159,14 @@ describe.each(ENTRANCES)('%s takes a value only when the operator can use it', (
     ['a blank field', { field: '  ', op: '$eq', value: 1 }, /^condition: 'field' must be a non-empty string/],
     ['an empty object', {}, /^condition: 'field' must be a non-empty string/],
     ['an array', [], /^condition: .* must be an object, got an array/],
+    ['a hole in a group', { $and: [raw('$eq', 1), , raw('$eq', 2)] }, /^condition\.\$and\[1\]: a condition must be an object, got 'undefined'/],
+    [
+      'a list that was never filled in a group',
+      { $and: [raw('$eq', 1), { $or: new Array(1) }] },
+      /^condition\.\$and\[1\]\.\$or\[0\]: a condition must be an object/,
+    ],
+    ['undefined in a group', { $and: [undefined] }, /^condition\.\$and\[0\]: a condition must be an object, got 'undefined'/],
+    ['a list that was never filled', { $or: new Array(1) }, /^condition\.\$or\[0\]: a condition must be an object, got 'undefined'/],
     ['null in a group', { $and: [null] }, /^condition\.\$and\[0\]: a condition must be an object, got null/],
     ['a group that is an object', { $or: raw('$eq', 1) }, /^condition\.\$or must be an array, got an object/],
     ['a group that is null', { $and: null }, /^condition\.\$and must be an array, got null/],
@@ -175,13 +183,42 @@ it.each(SERIALIZERS)('%s does not normalize an operator, as from() does', (_adap
   expect(() => enter(raw('$EQ', 1))).toThrow("condition (field 'f'): unknown operator '$EQ' (string)")
 })
 
-it.each(['$isnull', '$notnull'])('a descriptor takes only a boolean for %s', (op) => {
+it.each(['$isnull', '$notnull'])('{ %s: flag } takes only a boolean, and a forgotten flag does not count as true', (op) => {
   const refusal = new Error(`condition (field 'f'): ${op} accepts only a boolean or no value`)
-  expect(() => ConditionBuilder.create({ f: { [op]: 'x' } } as never)).toThrow(refusal)
-  expect(() => ConditionBuilder.create({ f: { [op]: 0 } } as never)).toThrow(refusal)
+  for (const flag of ['x', 0, null]) {
+    expect(() => ConditionBuilder.create({ f: { [op]: flag } } as never)).toThrow(refusal)
+  }
+  const forgotten = new Error(`condition (field 'f'): value is required for operator ${op}`)
+  expect(() => ConditionBuilder.create({ f: { [op]: undefined } })).toThrow(forgotten)
+  const second = { $ne: 1, [op.slice(1).toUpperCase()]: undefined }
+  expect(() => ConditionBuilder.create().orGroup((group) => group.where({ f: second }))).toThrow(forgotten)
 })
 
-describe('the builder takes the same values, but no empty list, and its error names the field', () => {
+describe('{ op, value } with one more key', () => {
+  it.each(['$lte', 'lte', 'LTE', '$isnull', '$ltee', '$or'])('refuses %s, because it would be lost', (key) => {
+    const refusal = new Error(
+      `condition (field 'f'): '${key}' must not stand beside 'op'. Write each operator as a key, such as { $gte: 18, $lte: 65 }`
+    )
+    expect(() => ConditionBuilder.create({ f: { op: '$gte', value: 18, [key]: 65 } } as never)).toThrow(refusal)
+    expect(() => ConditionBuilder.create().where({ f: { [key]: undefined, op: '$isnull' } } as never)).toThrow(refusal)
+  })
+
+  it('takes a whole item, also with a note of its own', () => {
+    const item = { field: 'f', op: '$gte' as const, value: 18, note: 'adults' }
+    expect(ConditionBuilder.create({ [item.field]: item }).build()).toEqual({ field: 'f', op: '$gte', value: 18 })
+  })
+})
+
+/** Data may hold these values, but a call may not. */
+const NOT_IN_A_CALL: Record<string, Record<string, string>> = {
+  $in: { 'an empty array': '$in requires a non-empty array' },
+  $notin: { 'an empty array': '$notin requires a non-empty array' },
+  $nin: { 'an empty array': '$notin requires a non-empty array' },
+  $eq: { null: '$eq does not accept null. For IS NULL use isNull(), or { $isnull: true } in the object form' },
+  $ne: { null: '$ne does not accept null. For IS NOT NULL use isNotNull(), or { $notnull: true } in the object form' },
+}
+
+describe('the builder takes the same values, but no empty list and no null, and its error names the field', () => {
   const NEED_A_VALUE = Object.entries(ACCEPTS).filter(([, accepted]) => !accepted.includes('no value'))
 
   describe.each(NEED_A_VALUE)('%s', (op, accepted) => {
@@ -193,8 +230,9 @@ describe('the builder takes the same values, but no empty list, and its error na
         () => ConditionBuilder.create({ f: { [op]: value } } as never),
       ]
       for (const way of ways) {
-        if (accepted === LISTS && name === 'an empty array') {
-          expect(way).toThrow(new Error(`${refusal}${op === '$nin' ? '$notin' : op} requires a non-empty array`))
+        const notInACall = NOT_IN_A_CALL[op]?.[name]
+        if (notInACall !== undefined) {
+          expect(way).toThrow(new Error(refusal + notInACall))
         } else if (accepted.includes(name)) {
           expect(way).not.toThrow()
         } else {
@@ -208,6 +246,101 @@ describe('the builder takes the same values, but no empty list, and its error na
     expect(() => ConditionBuilder.create({ EntryId: undefined })).toThrow(
       new Error("condition (field 'EntryId'): value is required for operator $eq")
     )
+  })
+})
+
+describe('null for $eq and $ne', () => {
+  const create = (): any => ConditionBuilder.create()
+
+  describe.each([
+    ['$eq', 'eq'],
+    ['$ne', 'ne'],
+  ])('%s', (op, method) => {
+    const refusal = new Error(`condition (field 'f'): ${NOT_IN_A_CALL[op].null}`)
+
+    it.each<[string, () => unknown]>([
+      ['where(field).eq()', () => create().where('f')[method](null)],
+      ['where(field, op, value)', () => create().where('f', op, null)],
+      ['where(field, op, value) with another case and no $', () => create().where('f', method.toUpperCase(), null)],
+      ['create(field, op, value)', () => ConditionBuilder.create('f', op as never, null as never)],
+      ['{ field: { $eq: null } }', () => create().where({ f: { [op]: null } })],
+      ['{ field: { op, value: null } }', () => create().where({ f: { op, value: null } })],
+      ['{ field: { op, value: null } } in create()', () => ConditionBuilder.create({ f: { op, value: null } } as never)],
+      ['a second operator of a field', () => create().where({ f: { $gt: 1, [op]: null } })],
+      ['andGroup()', () => create().andGroup((group: any) => group.where('f')[method](null))],
+      ['orGroup() with the object form', () => create().orGroup((group: any) => group.where({ f: { $gt: 1, [op]: null } }))],
+    ])('is an error in a call: %s', (_name, call) => {
+      expect(call).toThrow(refusal)
+    })
+
+    it.each<[string, (item: ConditionItem) => ConditionBuilder]>([
+      ['from()', (item) => ConditionBuilder.from(item)],
+      ['the constructor', (item) => new ConditionBuilder(item)],
+      ['addCondition()', (item) => ConditionBuilder.create().addCondition(item)],
+      ['addCondition() in a group', (item) => ConditionBuilder.create().orGroup((group) => group.addCondition(item))],
+    ])('stays as it is in data: %s', (_name, read) => {
+      expect(read(raw(op, null)).build()).toEqual({ field: 'f', op, value: null })
+    })
+  })
+
+  it.each<[string, () => unknown]>([
+    ['create()', () => ConditionBuilder.create({ f: null } as never)],
+    ['where()', () => create().where({ g: 1, f: null })],
+    ['a group', () => create().orGroup((group: any) => group.where({ f: null }))],
+  ])('{ field: null } is an error in %s', (_name, call) => {
+    expect(call).toThrow(new Error(`condition (field 'f'): ${NOT_IN_A_CALL.$eq.null}`))
+  })
+
+  interface IUser {
+    tenantId: string
+    deletedAt: Date | null
+  }
+  const users = ConditionBuilder.create<IUser>
+  const tenantId = null as string | null
+
+  it('is refused by the compiler, also as a variable that can be null', () => {
+    const calls = [
+      // @ts-expect-error
+      () => users().where('tenantId').eq(tenantId),
+      // @ts-expect-error
+      () => users().where('tenantId').ne(tenantId),
+      // @ts-expect-error
+      () => users().where('tenantId', '$eq', tenantId),
+      // @ts-expect-error
+      () => users('tenantId', '$ne', tenantId),
+      // @ts-expect-error
+      () => users({ tenantId }),
+      // @ts-expect-error
+      () => users().where({ tenantId }),
+      // @ts-expect-error
+      () => users({ tenantId: { $eq: tenantId } }),
+      // @ts-expect-error
+      () => users({ tenantId: { $ne: tenantId } }),
+      // @ts-expect-error
+      () => users({ tenantId: { op: '$eq', value: tenantId } }),
+      // @ts-expect-error -- the column can be NULL, but the call still has to say so
+      () => users({ deletedAt: null }),
+      // @ts-expect-error -- without a schema
+      () => ConditionBuilder.create({ tenantId }),
+      // @ts-expect-error -- without a schema
+      () => ConditionBuilder.create().where({ tenantId }),
+    ]
+    for (const call of calls) {
+      expect(call).toThrow('does not accept null')
+    }
+  })
+
+  it('passes the compiler as `any` and in an item, and only the call is an error', () => {
+    const untyped: any = null
+    expect(() => users({ tenantId: untyped })).toThrow('does not accept null')
+    expect(() => users().where('tenantId').eq(untyped)).toThrow('does not accept null')
+
+    const item: ConditionItem = { field: 'tenantId', op: '$eq', value: tenantId }
+    expect(users().addCondition(item).build()).toEqual(item)
+  })
+
+  it('a field that can be NULL takes a value of its other type', () => {
+    expect(users({ deletedAt: JAN_2 }).build()).toEqual({ field: 'deletedAt', op: '$eq', value: JAN_2 })
   })
 })
 
@@ -242,6 +375,141 @@ describe('an object that is an item and a group at once', () => {
       const nested = (): unknown => enter({ $or: [ITEM, { $and: [ITEM, both] }] })
       expect(nested).toThrow(refusal('condition.$or[1].$and[1]', both))
     })
+  })
+})
+
+describe('a missing condition is not an empty one, which selects every row', () => {
+  const THE_CONSTRUCTOR: Entrance = ['the constructor', (condition) => new ConditionBuilder(condition)]
+
+  describe.each([...ENTRANCES, THE_CONSTRUCTOR])('%s', (_entrance, enter) => {
+    it.each<[unknown, string]>([
+      [undefined, "'undefined' (undefined)"],
+      [null, 'null'],
+      ['', "'' (string)"],
+      [0, "'0' (number)"],
+      [false, "'false' (boolean)"],
+    ])('refuses %j', (missing, got) => {
+      expect(() => enter(missing as never)).toThrow(new ConditionInputError(`condition: a condition must be an object, got ${got}`))
+    })
+  })
+
+  it('from() does not start an empty builder, as create() does', () => {
+    expect(ConditionBuilder.from as () => unknown).toThrow(
+      new ConditionInputError("condition: a condition must be an object, got 'undefined' (undefined)")
+    )
+  })
+
+  it.each<[string, unknown[], string]>([
+    ['create(undefined)', [undefined], "'undefined' (undefined)"],
+    ["create(undefined, '$eq', 1)", [undefined, '$eq', 1], "'undefined' (undefined)"],
+    ['create(null)', [null], 'null'],
+    ["create('f')", ['f'], "'f' (string)"],
+  ])('%s is an error, and says what it got', (_name, args, got) => {
+    expect(() => (ConditionBuilder.create as (...given: unknown[]) => unknown)(...args)).toThrow(
+      new Error(
+        `Invalid arguments for ConditionBuilder.create(): expected no arguments, a descriptor object, or (field, operator, value), got ${got}`
+      )
+    )
+  })
+
+  it.each<[string, unknown[]]>([
+    ['undefined', [undefined, 1]],
+    ['undefined', [undefined, undefined]],
+    ['undefined', [undefined]],
+    ['null', [null, 1]],
+    ['5', [5, 1]],
+    ['$eq', [['$eq'], 1]],
+  ])('a forgotten operator does not lose the condition: %s in (field, %j)', (shown, rest) => {
+    const refusal = new Error(`Unknown operator: ${shown} (field 'f')`)
+    const where = (builder: ConditionBuilder): unknown => (builder.where as (...given: unknown[]) => unknown).call(builder, 'f', ...rest)
+    expect(() => where(ConditionBuilder.create())).toThrow(refusal)
+    expect(() => ConditionBuilder.create().orGroup(where)).toThrow(refusal)
+    expect(() => (ConditionBuilder.create as (...given: unknown[]) => unknown)('f', ...rest)).toThrow(refusal)
+  })
+
+  it.each<[string, () => ConditionBuilder]>([
+    ['create()', () => ConditionBuilder.create()],
+    ['create({})', () => ConditionBuilder.create({})],
+    ['new ConditionBuilder()', () => new ConditionBuilder()],
+  ])('%s starts an empty builder', (_name, start) => {
+    expect(start().build()).toEqual({ $and: [] })
+    expect(start().addCondition(ITEM).build()).toEqual(ITEM)
+  })
+
+  describe('a delete with a typing error in the name', () => {
+    const OPS: Record<string, '$eq' | '$ne'> = { is: '$eq', not: '$ne' }
+    const body: any = { operator: 'is', condition: { field: 'id', op: '$eq', value: 2 }, where: { id: 2 }, field: 'id' }
+
+    const idsAfterDelete = async (build: () => ConditionBuilder): Promise<unknown[]> => {
+      const users = new Database(':memory:')
+      users.exec('create table users (id integer); insert into users values (1), (2), (3)')
+      const db = new Kysely<any>({ dialect: new SqliteDialect({ database: users }) })
+      try {
+        await forKysely('sqlite', build().build())(db.deleteFrom('users')).execute()
+      } catch {
+        // The kind of error is tested above. Here only the rows count
+      }
+      return users.prepare('select id from users').pluck().all()
+    }
+
+    it.each<[string, () => ConditionBuilder]>([
+      ['from(body.conditon)', () => ConditionBuilder.from(body.conditon)],
+      ['new ConditionBuilder(body.conditon)', () => new ConditionBuilder(body.conditon)],
+      ['create(body.were)', () => ConditionBuilder.create(body.were)],
+      ["create(body.feild, '$eq', 2)", () => ConditionBuilder.create(body.feild, '$eq', 2)],
+      ['from() with a list that was never filled', () => ConditionBuilder.from({ $or: new Array(1) })],
+      [
+        'where(field, OPS[body.oprator], 2)',
+        () => {
+          const builder = ConditionBuilder.create()
+          builder.where('id', OPS[body.oprator], 2)
+          return builder
+        },
+      ],
+    ])('%s deletes nothing', async (_name, build) => {
+      expect(await idsAfterDelete(build)).toEqual([1, 2, 3])
+    })
+
+    it.each<[string, () => ConditionBuilder]>([
+      ['from(body.condition)', () => ConditionBuilder.from(body.condition)],
+      ['new ConditionBuilder(body.condition)', () => new ConditionBuilder(body.condition)],
+      ['create(body.where)', () => ConditionBuilder.create(body.where)],
+      ["create(body.field, '$eq', 2)", () => ConditionBuilder.create(body.field, '$eq', 2)],
+      ['where(field, OPS[body.operator], 2)', () => ConditionBuilder.create().where('id', OPS[body.operator], 2)],
+    ])('and with the right name, %s deletes one row', async (_name, build) => {
+      expect(await idsAfterDelete(build)).toEqual([1, 3])
+    })
+  })
+
+  it('the compiler refuses a variable that can be undefined', () => {
+    const stored = undefined as Condition | undefined
+    const where = undefined as { id: number } | undefined
+    const field = undefined as string | undefined
+    const op = undefined as '$eq' | undefined
+    const calls = [
+      // @ts-expect-error
+      () => ConditionBuilder.create().where('id', op, 1),
+      // @ts-expect-error
+      () => ConditionBuilder.from(stored),
+      // @ts-expect-error
+      () => new ConditionBuilder(stored),
+      // @ts-expect-error
+      () => ConditionBuilder.create(where),
+      // @ts-expect-error
+      () => ConditionBuilder.create(field, '$eq', 1),
+    ]
+    for (const call of calls) {
+      expect(call).toThrow()
+    }
+  })
+
+  it('the compiler refuses a flag that can be undefined, but an item without a value passes at run time', () => {
+    const flag = undefined as boolean | undefined
+    // @ts-expect-error
+    expect(ConditionBuilder.create('f', '$isnull', flag).build()).toEqual(raw('$isnull'))
+    // @ts-expect-error
+    expect(ConditionBuilder.create().where('f', '$notnull', flag).build()).toEqual(raw('$notnull'))
+    expect(ConditionBuilder.create('f', '$isnull', false).where('f', '$isnull').build()).toEqual({ $and: [raw('$notnull'), raw('$isnull')] })
   })
 })
 

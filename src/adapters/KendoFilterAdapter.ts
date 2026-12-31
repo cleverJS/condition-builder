@@ -139,14 +139,13 @@ function countValues(condition: Condition): number {
 }
 
 /**
- * Adapter to convert Kendo UI DataSource filter to ConditionGroup
+ * Adapter to convert Kendo UI DataSource filter to ConditionBuilder
  *
- * Converts Kendo UI filter format to the internal ConditionGroup format.
  * Supports both simple filters and composite filters with nested logic.
  *
  * @example
  * const adapter = new KendoFilterAdapter()
- * const kendoFilter = {
+ * const kendoFilter: KendoFilter = {
  *   logic: 'and',
  *   filters: [
  *     { field: 'name', operator: 'eq', value: 'John' },
