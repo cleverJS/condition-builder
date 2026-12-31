@@ -78,6 +78,15 @@ describe('KendoFilterAdapter', () => {
       }
     })
 
+    it.each(DOCUMENTED.filter(([, value]) => value === undefined))(
+      '%s ignores the null or the empty text that a grid sends',
+      (operator, _, condition) => {
+        for (const value of [null, '']) {
+          expect(adapter.deserialize({ field, operator, value }, ANY).build(), JSON.stringify(value)).toEqual(condition)
+        }
+      }
+    )
+
     it('has every operator', () => {
       expect(new Set(DOCUMENTED.map(([operator]) => operator))).toEqual(new Set(Object.values(EKendoOperator)))
     })
