@@ -89,7 +89,7 @@ Code that looks strange may work around a fault of a library. [Library workaroun
 **One condition selects the same rows through every adapter.** This is the promise of the library, and `tests/adapter-parity.test.ts` holds it. Each row of its table is a condition. It runs through Knex and Kysely on four databases. On PostgreSQL, MySQL and SQL Server it also runs through MikroORM 6 and 7, through Knex on a MikroORM 6 query and through the Kysely of MikroORM 7. The selected rows are compared with a small model in `tests/support/condition-model.ts`, which is written from [Building conditions](building-conditions.md) and [The condition format](condition-format.md) and not from the adapters.
 
 - A new operator, a new kind of value or a new Kendo operator needs a row in that table.
-- An operator also needs a row in both operator tables of `tests/condition-input.test.ts`, and a Kendo operator one in `tests/kendo-filter-adapter.test.ts`. A test fails when an operator is missing in one of them. A Kendo operator also needs a row in `tests/support/kendo-model.ts`, the model behind the random filters of `tests/hostile-filters.test.ts`, and no test demands that one.
+- An operator also needs a row in both operator tables of `tests/condition-input.test.ts`, and a Kendo operator one in `tests/kendo-filter-adapter.test.ts`. A test fails when an operator is missing in one of them.
 - Compare rows, not the text of a query. A query can look right and select the wrong rows.
 - A test with "known defect" in its name expects today's wrong result. It fails when the defect is fixed, and then the test and its [entry](library-workarounds.md) go.
 

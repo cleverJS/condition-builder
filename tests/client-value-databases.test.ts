@@ -1,11 +1,9 @@
-import type { Knex } from 'knex'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
-import { Condition, FieldTypes, IDeserializationOptions, KendoFilter, KendoFilterAdapter, KendoOperator, SqlDialect } from '../src'
+import { Condition, FieldTypes, IDeserializationOptions, KendoFilter, KendoFilterAdapter, KendoOperator } from '../src'
 
-import { forKnex, forKysely, forMikroOrm } from './support/adapters'
 import { DATABASES, ILiveDatabase } from './support/databases'
-import { IMikroOrm, openMikroOrm } from './support/mikro-orm'
+import { DATE_COLUMN, IRun, runsOn } from './support/runs'
 
 /**
  * What a value of a client does in a real query, with and without the option `types`. The server adds its own condition to
@@ -89,15 +87,6 @@ function conditionOf([field, operator, value]: Filter, options: IDeserialization
   return new KendoFilterAdapter().deserialize(filter, options).where('tenant').in(TENANTS).build()
 }
 
-interface IRun {
-  find(condition: Condition): Promise<number[]>
-  setQty(condition: Condition): Promise<unknown>
-  remove(condition: Condition): Promise<unknown>
-  close?(): Promise<void>
-}
-
-const ids = (rows: Array<{ id: number }>): number[] => rows.map(({ id }) => Number(id))
-
 const ENTITY = {
   name: 'ClientValueRow',
   tableName: TABLE,
@@ -115,47 +104,6 @@ const ENTITY = {
     word: { type: 'string' },
   },
 }
-
-function mikroOrmRun(dialect: SqlDialect, { orm, entity }: IMikroOrm): IRun {
-  return {
-    find: async (condition) =>
-      ids((await orm.em.fork().find(entity, forMikroOrm(dialect, condition), { fields: ['id'], orderBy: { id: 'asc' } })) as Array<{ id: number }>),
-    setQty: (condition) => orm.em.fork().nativeUpdate(entity, forMikroOrm(dialect, condition), { qty: 77 }),
-    remove: (condition) => orm.em.fork().nativeDelete(entity, forMikroOrm(dialect, condition)),
-    close: () => orm.close(),
-  }
-}
-
-function runs(dialect: SqlDialect, db: () => ILiveDatabase): Array<{ name: string; open: () => Promise<IRun> | IRun }> {
-  const query = (): Knex.QueryBuilder => db().knex(TABLE)
-  const direct = [
-    {
-      name: 'Knex',
-      open: (): IRun => ({
-        find: async (condition) => ids(await query().select('id').orderBy('id').modify(forKnex(dialect, condition))),
-        setQty: async (condition) => query().update({ qty: 77 }).modify(forKnex(dialect, condition)),
-        remove: async (condition) => query().delete().modify(forKnex(dialect, condition)),
-      }),
-    },
-    {
-      name: 'Kysely',
-      open: (): IRun => ({
-        find: async (condition) =>
-          ids((await forKysely(dialect, condition)(db().kysely.selectFrom(TABLE).select('id').orderBy('id')).execute()) as Array<{ id: number }>),
-        setQty: (condition) => forKysely(dialect, condition)(db().kysely.updateTable(TABLE).set({ qty: 77 })).execute(),
-        remove: (condition) => forKysely(dialect, condition)(db().kysely.deleteFrom(TABLE)).execute(),
-      }),
-    },
-  ]
-  if (dialect === 'sqlite') return direct
-  return [
-    ...direct,
-    { name: 'MikroORM 6', open: async () => mikroOrmRun(dialect, await openMikroOrm(6, dialect, ENTITY)) },
-    { name: 'MikroORM 7', open: async () => mikroOrmRun(dialect, await openMikroOrm(7, dialect, ENTITY)) },
-  ]
-}
-
-const DATE_COLUMN: Record<SqlDialect, string> = { mssql: 'datetime2', mysql: 'datetime', postgres: 'timestamp', sqlite: 'date' }
 
 for (const { dialect, label, skipReason, create } of DATABASES) {
   describe.skipIf(skipReason !== null)(skipReason ? `${label} (skipped: ${skipReason})` : label, () => {
@@ -185,7 +133,7 @@ for (const { dialect, label, skipReason, create } of DATABASES) {
       await db?.destroy()
     })
 
-    describe.each(runs(dialect, () => db))('$name', ({ name: adapter, open }) => {
+    describe.each(runsOn(dialect, () => db, ENTITY))('$name', ({ name: adapter, open }) => {
       let run: IRun
 
       beforeAll(async () => {
@@ -231,7 +179,7 @@ for (const { dialect, label, skipReason, create } of DATABASES) {
           const condition = conditionOf(filter, WITH)
           expect(await run.find(condition)).toEqual(filter[3])
 
-          await run.setQty(condition)
+          await run.update(condition, { qty: 77 })
           expect(await db.knex(TABLE).where('qty', 77).orderBy('id').pluck('id'), 'update').toEqual(filter[3])
 
           await run.remove(condition)

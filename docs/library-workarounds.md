@@ -47,6 +47,7 @@ Each of these names can come from a client, as the field of a filter.
 
 - **The library** refuses a field name that starts with `$`, contains `*` or `?`, or is `__proto__`, at every entrance: the builder, `from()`, `addCondition()`, `validateCondition()`, the Kendo adapter with both sides of its `fields`, `resolveField()`, and `serialize()` of all three adapters. The check is `validateFieldName()` in `src/utils/condition-validation.ts`.
 - **For a service:** a column with such a name cannot be named in a condition. Give the field another name there, and map it to the column with [`fieldMapping`](adapters.md#when-the-columns-have-other-names) of `serialize()`. The targets of that map are not checked, because only your code writes them.
+- **Not covered: names that every JavaScript object has,** such as `constructor` and `toString`. A filter on such a field ends in an error of MikroORM 6 and 7. With `'*'` a client can send one. A list of fields refuses it, unless the list holds the name.
 - **Not covered: the package `mysql`.** The targets of `fieldMapping` are not checked. So with this driver, never map a field to a column whose name holds a `?`. Use `mysql2`, or rename the column. With `mysql2` in the version that this library demands, 3.26.7 or later, such a column is safe.
 - **It stays,** also if one of these packages changes. The rule is one for all adapters, so that a condition means the same everywhere. `tests/condition-input.test.ts` tests it at every entrance.
 

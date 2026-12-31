@@ -41,6 +41,19 @@ The commands are in `CLAUDE.md`, and how the test databases start is in `docs/de
 - `tests/condition-input-error.test.ts`: which `throw` is a `ConditionInputError` and which a plain `Error`. A new
   `throw` goes into one of its two tables.
 - `tests/kendo-filter-adapter.test.ts`: each Kendo operator, each form of `fields`, the limits.
+- `tests/mysql-no-backslash-escapes.test.ts`: MySQL in the mode `NO_BACKSLASH_ESCAPES`, through Knex and Kysely. It
+  sets the mode for its own connections only. A test that sets it for the server breaks the other suites.
+- `tests/client-value-databases.test.ts`: a client's value on the four databases, with a type and without. It holds
+  the case that the text rule closes: a number for a column of text must give the caller's rows and no error.
+- **`tests/hostile-filters.test.ts`: whatever a client sends is refused with a `ConditionInputError`, or it finds no
+  row that the server's own condition excludes,** through every library on every database. Its cases are lists at the
+  top of the file, and random filters from fixed seeds. **When you find a new way around a condition, add one more
+  entry to a list.** A red test shows the shortest filter that fails. For an odd filter an error of the database or of
+  MikroORM counts as "no row", unless it says that the query was broken.
+- That file has no model of the expected rows. It compares the libraries with each other, so a fault that is the same
+  in all of them shows only in `adapter-parity.test.ts`. A new Kendo operator comes in by itself, from
+  `EKendoOperator`.
+- `tests/support/runs.ts` opens a table through every library on one database, for a test that compares rows.
 
 ## Rules
 
