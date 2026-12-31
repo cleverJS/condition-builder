@@ -1,0 +1,197 @@
+# Library workarounds
+
+Some code of the library is there only because Knex, Kysely, MikroORM, a database driver, a database or a build tool does something unexpected. This page lists these places, and also the faults that the library does not cure. Read it for one of two reasons:
+
+- **You see something odd in a service,** such as `[_]` in a logged query, a text filter that throws for a backslash, or a field name that is refused. The table says whether the library does it on purpose.
+- **You raise the version of one of these packages in the repository.** The entries say what can then be taken out. Start with [the steps](#when-you-raise-the-version-of-a-package).
+
+A design choice of the library is not listed here. Those are in the [decision records](adr/README.md).
+
+- [All entries](#all-entries)
+- [Names that a library reads in its own way](#names-that-a-library-reads-in-its-own-way)
+- [MikroORM](#mikroorm), [Knex](#knex), [Kysely](#kysely), [The databases](#the-databases), [The build](#the-build)
+- [Add an entry](#add-an-entry)
+- [When you raise the version of a package](#when-you-raise-the-version-of-a-package)
+
+## All entries
+
+The table has one row for each entry of this page: the package that behaves unexpectedly, the fault, and what a service sees of it. "Not cured" means that a service must do something itself. The entries were seen with Knex 3.2.10, Kysely 0.29.10, and MikroORM 6.6.14 and 7.2.16. The tests that an entry names are in `tests/` of the repository and are not part of the package.
+
+| Package | Fault | What a service notices |
+|---|---|---|
+| Knex, MikroORM, MySQL drivers | [Names that a library reads in its own way](#names-that-a-library-reads-in-its-own-way) | a field that starts with `$`, contains `*` or `?`, or is `__proto__` is refused |
+| MikroORM | [A filter cannot carry an escape character](#a-filter-cannot-carry-an-escape-character) | `[_]` in patterns on SQL Server, an error on SQLite |
+| MikroORM | [Some text goes to SQL Server as `varchar`](#some-text-goes-to-sql-server-as-varchar) | wrong rows for text outside the code page. **Not cured** |
+| MikroORM | [`$not` is refused inside a property](#not-is-refused-inside-a-property) | nothing |
+| MikroORM | [`getKysely()` throws before the first connection](#getkysely-throws-before-the-first-connection) | an error on MySQL and MariaDB. **Not cured** |
+| Knex | [The client can be a class](#the-client-can-be-a-class) | nothing |
+| Knex | [Nested groups are written late](#nested-groups-are-written-late) | a later change of a condition is not checked. **Not cured** |
+| Kysely | [Kysely on SQLite cannot send a boolean or a `Date`](#kysely-on-sqlite-cannot-send-a-boolean-or-a-date) | an error of the driver. **Not cured** |
+| Databases | [An empty `IN ()` is an error](#an-empty-in--is-an-error) | `1 = 0` or `1 = 1` in the query, `1 = ?` through Knex |
+| Databases | [SQL Server reads `[` in a pattern](#sql-server-reads--in-a-pattern) | `\[` in escaped text |
+| Databases | [Not every database has an escape character](#not-every-database-has-an-escape-character) | `escape ?` after every `LIKE` |
+| MySQL drivers | [The MySQL mode `NO_BACKSLASH_ESCAPES` breaks the quoting of the drivers](#the-mysql-mode-no_backslash_escapes-breaks-the-quoting-of-the-drivers) | values can write SQL, and every pattern fails. **Not cured** |
+| Databases | [Only PostgreSQL has `ILIKE`](#only-postgresql-has-ilike) | text filters follow the collation elsewhere |
+| SWC | [Minifying removes the names of the exports](#minifying-removes-the-names-of-the-exports) | nothing |
+
+## Names that a library reads in its own way
+
+A field name of a condition goes into the query as a name. Some software reads certain names as something else.
+
+- **Knex writes a `*` in a name without quotes.** The field `users.*` with `$notnull` becomes `"users".* is not null`. PostgreSQL reads that as a test of the whole row, so the result shows which rows have a `NULL` in a column that the query never selected.
+- **MikroORM reads `$exists`, `$some`, `$none` and `$every` as its own operators** when they stand where a property name belongs. A filter on such a "field" is not applied, and the query returns rows that the filter should have excluded.
+- **MikroORM 7 drops a filter on the field `__proto__` without a word.** The query then returns every row, and a delete removes every row. MikroORM 6 fails for it with a `TypeError`.
+- **Some MySQL drivers replace a `?` also inside a quoted name.** The package `mysql`, and `mysql2` before 3.17, put the values into the text of the query themselves. They fill every `?`, also one that stands between the quotes of a column name. With a field such as `name??`, the value of the client lands in the place of the name and goes on as SQL. It can end with a comment, and then the conditions that the server added are cut off. This reaches the Knex and Kysely adapters. `mysql2` from 3.17 leaves a quoted name alone.
+
+Each of these names can come from a client, as the field of a filter.
+
+- **The library** refuses a field name that starts with `$`, contains `*` or `?`, or is `__proto__`, at every entrance: the builder, `from()`, `addCondition()`, `validateCondition()`, the Kendo adapter with both sides of its `fields`, `resolveField()`, and `serialize()` of all three adapters. The check is `validateFieldName()` in `src/utils/condition-validation.ts`.
+- **For a service:** a column with such a name cannot be named in a condition. Give the field another name there, and map it to the column with [`fieldMapping`](adapters.md#when-the-columns-have-other-names) of `serialize()`. The targets of that map are not checked, because only your code writes them.
+- **Not covered:** with one of these drivers, never map a field to a column whose name holds a `?`, for Knex or Kysely on MySQL. The driver fills that `?` too, with the value of the condition. Most such queries fail with an error of the database. But a name with `??` right after the name of another column, such as `name??` beside `name`, runs that value as SQL, and the value can come from a client. Raise the driver, or rename the column.
+- **It stays,** also if one of these packages changes. The rule is one for all adapters, so that a condition means the same everywhere. `tests/condition-input.test.ts` tests it at every entrance.
+
+## MikroORM
+
+### A filter cannot carry an escape character
+
+MikroORM writes `LIKE` without an `ESCAPE` part, and a filter has no place for one. So a pattern with a backslash is read by the default rule of each database. PostgreSQL and MySQL take the backslash as the escape character. SQL Server and SQLite take it as an ordinary character, and an escaped pattern then selects the wrong rows. A search for `a_b` misses its row and can find text that holds a backslash. A negated search returns nearly every row.
+
+- **The library** decides by the `dialect` of the MikroORM adapter. For `'mssql'` it writes the escapes in the form that SQL Server reads without an escape character: `a\_b` becomes `a[_]b`. The function is `toMssqlLikePattern()` in `src/utils/escape-like.ts`. For `'sqlite'` it throws for every pattern with a backslash.
+- **For a service:** `[_]`, `[%]` and `[[]` in the patterns of logged queries on SQL Server. On SQLite, use the Knex or Kysely adapter for text search.
+- **Not covered:** MySQL in the SQL mode `NO_BACKSLASH_ESCAPES`, which [no adapter supports](#the-mysql-mode-no_backslash_escapes-breaks-the-quoting-of-the-drivers). On SQL Server, a pattern that you write yourself with an escape inside a set, such as `[\_x]`, throws, because the set would change its meaning.
+- **It can go** when a MikroORM filter can name the escape character, and the value still goes out as `nvarchar` on SQL Server (see the next entry). Then `toMssqlLikePattern()` and the refusal for SQLite go. The pattern rows of `tests/adapter-parity.test.ts` and `tests/like-escaping.test.ts` must pass.
+- **More:** [Text search through MikroORM](adapters.md#text-search-through-mikroorm)
+
+### Some text goes to SQL Server as `varchar`
+
+MikroORM sends the value of a string property to SQL Server as `nvarchar`. It sends other text as `varchar`: the parameters of a raw fragment, the value of a property with a custom `Type`, and the value for a `varchar` column with a collation of its own. A `varchar` value holds only the characters of one code page, the fixed set that the database was set up with. A character outside it arrives as `?` or as a similar letter. A search for `имя` can then find the row `???`.
+
+- **The library** does not use a raw fragment for patterns for this reason, although `raw('? like ? escape ?')` would solve the entry above.
+- **The library does not cure the rest.** For a property with a custom type, let the type extend `UnicodeStringType` of `@mikro-orm/mssql` and return `super.convertToDatabaseValue(value)`. Do not run a query of the [Knex adapter inside MikroORM](adapters.md#the-knex-and-kysely-adapters-inside-mikroorm) with `em.getConnection().execute(query)`: await the query itself.
+- **For a service:** do not use a text filter on such a property for an update or a delete.
+- **It can go** when `tests/mikro-orm-varchar.test.ts` fails. It expects today's wrong rows for these properties.
+
+### `$not` is refused inside a property
+
+MikroORM 6 refuses `{ name: { $not: { $like: 'a%' } } }` with `The operator "not" is not permitted`. MikroORM 7 does not refuse it, and writes SQL that the database refuses.
+
+- **The library** puts the negation around the whole filter: `{ $not: { name: { $like: 'a%' } } }`. This holds for `$notlike` and `$notilike`. The code is `#convertPattern()` in `src/adapters/MikroOrmConditionAdapter.ts`.
+- **It stays.** The outer form is valid MikroORM, so nothing is gained by changing it back.
+
+### `getKysely()` throws before the first connection
+
+MikroORM 7 connects with its first query. On MySQL and MariaDB, `em.getKysely()` throws before that.
+
+- **The library does not cure this.** Call `await orm.connect()` once before the first `getKysely()`, as [The Knex and Kysely adapters inside MikroORM](adapters.md#the-knex-and-kysely-adapters-inside-mikroorm) shows.
+- **It can go** from the pages when `getKysely()` works before a connection. The helper `mikroOrmKysely()` in `tests/adapter-parity.test.ts` makes the same call: take it out there and run the suite on MySQL.
+
+## Knex
+
+### The client can be a class
+
+A Knex instance says which database it is for in two places. `client.config.client` is what the configuration held, and that can be text, such as `'pg'`, or a class. MikroORM 6 creates its Knex with a class. `client.dialect` is always text.
+
+- **The library** compares the `dialect` of the Knex adapter with `client.dialect`, and never reads `client.config.client`. The list of the known values is `CLIENT_DIALECTS` in `src/adapters/KnexConditionAdapter.ts`.
+- **It stays.** `tests/knex-condition-adapter.test.ts` holds the client names and a client class.
+
+### Nested groups are written late
+
+Knex runs the callback of a nested `where()` only when the query is compiled. The Knex adapter checks a condition when its applier runs, which is earlier. The applier is the function that `serialize()` returns and that adds the `WHERE` part to a query. If the code changes the condition object after that and before the query is sent, the nested groups use the changed object without a check.
+
+- **The library does not cure this.** Only code of the service can cause it. Do not change a condition after you applied it. Build a new one.
+- **It stays** as long as the adapter writes a nested group with a callback of Knex.
+
+## Kysely
+
+### Kysely on SQLite cannot send a boolean or a `Date`
+
+The driver `better-sqlite3` takes only numbers, text, big integers, buffers and `null`. Kysely passes a boolean or a `Date` on as it is, and the query fails with `SQLite3 can only bind numbers, strings, bigints, buffers, and null`. Knex converts these values, so the same condition works through the Knex adapter.
+
+- **The library does not cure this.** On SQLite with Kysely, write the value as the table stores it: `1` or `0` for a boolean, and text or a number for a date. Or use the Knex adapter.
+- **It can go** when the tests with "known defect" in their name fail in `tests/adapter-parity.test.ts`. They expect this error.
+
+## The databases
+
+### An empty `IN ()` is an error
+
+A filter from a user can hold an empty list, and `IN ()` is a syntax error in most databases.
+
+- **The library** writes `1 = 0` for an empty `$in` and `1 = 1` for an empty `$notin` in the Kysely adapter: `#buildItem()` in `src/adapters/KyselyConditionAdapter.ts`. Knex and MikroORM handle an empty list themselves, with the same rows. Knex writes `1 = ?` with 0 or 1 as the value.
+- **It stays.**
+
+### SQL Server reads `[` in a pattern
+
+In a `LIKE` pattern of SQL Server, `[a-z]` is a set of characters. A search for the text `[a]` would find every text with an `a`.
+
+- **The library** escapes `[` in `escapeLikeValue()`, beside `%`, `_` and the backslash. `]`, `^` and `-` need no escape: without an opening bracket they are ordinary characters.
+- **For a service:** `\[` in the patterns of logged queries, on every database. Through MikroORM on SQL Server it is `[[]`, because the adapter writes the escapes in another form there. Do not escape `[` a second time in your own code: a search for `[a]` then finds nothing.
+- **It stays.**
+
+### Not every database has an escape character
+
+PostgreSQL and MySQL read a backslash in a pattern as the escape character. SQLite and SQL Server have none unless the query names one.
+
+- **The library** names it in every pattern of the Knex and Kysely adapters: `like ? escape ?`, with the backslash as a parameter. So an escaped pattern selects the same rows on all four databases.
+- **It stays.**
+
+### The MySQL mode `NO_BACKSLASH_ESCAPES` breaks the quoting of the drivers
+
+In this SQL mode, a backslash in a quoted text is an ordinary character. The MySQL drivers put the values into the text of the query themselves, and they quote with backslashes. Two things follow:
+
+- **Any value can write SQL,** with every query library and also without this one. The driver writes a `'` in a value as `\'`, and in this mode that ends the text. A filter for the name `' or 1=1 -- ` then returns every row.
+- **Every pattern fails** through the Knex and Kysely adapters. They name the backslash as the escape character, the driver writes it as `'\\'`, and MySQL reads two characters where one is allowed: error 1210, `Incorrect arguments to ESCAPE`. Through MikroORM an escaped pattern finds the wrong rows.
+
+- **The library does not cure this.** The fault is in the mode and the driver.
+- **For a service:** do not use `NO_BACKSLASH_ESCAPES` with a driver that writes the values into the text of the query. A statement that is prepared on the server, as `execute()` of `mysql2` sends it, carries the values apart and is not affected.
+- **It stays.** No test covers this mode. It was seen on MySQL 8.4 with `mysql2` 3.24.
+
+### Only PostgreSQL has `ILIKE`
+
+- **The library** writes `ILIKE` for `$ilike` and `$notilike` only when the `dialect` is `'postgres'`, and `LIKE` otherwise. `likeOperator()` in `src/utils/dialect.ts` is the one place that decides.
+- **For a service:** outside PostgreSQL, the collation of the column decides whether a text filter ignores letter case.
+- **It stays.**
+
+## The build
+
+### Minifying removes the names of the exports
+
+The package is CommonJS. Node.js finds the names that an ES module can import from it by a hint in the entry file. SWC writes this hint with the option `exportInteropAnnotation`, and the `compress` step of its minifier removes it again. Without the hint, `import { ConditionBuilder } from '@cleverjs/condition-builder'` fails in an ES module with `Named export 'ConditionBuilder' not found`.
+
+- **The library** is built without `jsc.minify` in `.swcrc`.
+- **It can go** when `pnpm check:package` passes with the minifier switched on. That check loads the packed package from an ES module.
+
+## Add an entry
+
+Add one in the same commit as the workaround, when one of these is true:
+
+- Code or a rule of the library exists only because another package or a database behaves unexpectedly, and it could go when that changes.
+- The library does not cure such a fault, and a service has to work around it.
+
+A choice that would stay the same with perfect libraries is a design choice. It belongs in a [decision record](adr/README.md).
+
+Copy the template into the section of the package, and add a row to [the table](#all-entries). Leave out a line that has nothing to say.
+
+```markdown
+### <The fault, in a few words>
+
+<What goes wrong, and what a user would see without the workaround. One or two sentences.>
+
+- **The library** <what it does>: `<file>`. <Or: **The library does not cure this.** Then say what the service must do.>
+- **For a service:** <what it changes: another text in the log, an error, a rule to keep.>
+- **Not covered:** <where the fault still happens, and what to do there.>
+- **It can go** when <a test fails, or a release brings a fix>. <What to take out, and which test must pass then. Or: **It stays,** because …>
+- **More:** <the decision record or the page with the full reasoning>
+```
+
+If the fault is reported to the package, link the issue, with its state and the day you looked. Read the issue first: it must be about this very fault.
+
+## When you raise the version of a package
+
+The tests pass while a workaround is there, also when the package is already cured. So a green run does not say that the code is still needed.
+
+1. **Find the entries of the package** in [the table](#all-entries).
+2. **Read the release notes** between the old and the new version for each fault.
+3. **Raise the version and run the whole suite** on the four databases, as [Working on the library](development.md#check-a-change) describes. MikroORM 7 has its own `package.json` in `tests/mikro-orm-7`. Look at the `engines` of the new version: when it asks for a newer Node.js than this package does, the package must follow, and that is a breaking change. A test with "known defect" in its name expects today's wrong result. It fails when the package is cured, and that is the signal.
+4. **Where a fault seems to be fixed,** and the entry does not say "It stays", take the workaround out and run the tests that the entry names. When they pass, it can go.
+5. **Check the lowest version that `peerDependencies` allows.** A service may still install it. So a workaround can go only when that version has the fix too, or when you raise the range, which is a breaking change.
+6. **Update this page in the same commit.** Remove the entry and its row, change the pages that mention the workaround, and correct the versions above [the table](#all-entries).

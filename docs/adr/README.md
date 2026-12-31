@@ -1,0 +1,22 @@
+# Decision records
+
+Each file here (an ADR, architecture decision record) explains one decision about the library: what the problem was, what was chosen, what else was considered, and what the choice costs. Read one when you are about to change that part, or when you want to know why it works the way it does. To learn how to use the library, read the [pages in `docs/`](../../README.md#documentation) instead.
+
+## Index
+
+| ADR | Decision |
+| --- | --- |
+| [0001](0001-the-database-is-named-in-the-constructor.md) | The adapters for Knex, Kysely and MikroORM take the kind of database as a required option of their constructor |
+| [0002](0002-no-path-into-a-json-column.md) | A condition cannot filter on a value inside a JSON column |
+| [0003](0003-every-serializer-checks-the-condition.md) | Every serializer checks a condition with the rules of `ConditionBuilder.from()`, and these rules stay strict |
+| [0004](0004-deserialize-demands-the-list-of-fields.md) | `deserialize()` demands the list of fields that a client may use, and `'*'` is the word for "any field" |
+| [0005](0005-null-in-code-is-an-error.md) | `null` in a call of the builder is an error, and a condition that is data keeps `null` as `IS NULL` |
+
+## Conventions
+
+- **Write a record for a decision that had real alternatives.** A choice with only one sensible way needs none.
+- **One decision per file,** named `NNNN-<short-slug>.md`. Take the next free number, and add the record to the index in the same change.
+- **The parts are** Context, Decision, Alternatives considered, Consequences. Above them stand the status, the date and the version from which the decision applies.
+- **Write only reasons and alternatives that somebody gave.** Where a reason was never written down, ask. A guessed reason is worse than none, because the next reader relies on it.
+- **An accepted record is not rewritten.** To change a decision, add a new record. Set the status of the old one to `superseded by ADR NNNN`, with a link. Typos and broken links may be corrected in place.
+- **A workaround for a fault of another package is no decision.** It belongs in [Library workarounds](../library-workarounds.md).
