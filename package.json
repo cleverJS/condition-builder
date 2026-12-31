@@ -30,6 +30,7 @@
     "build": "swc ./src -d ./dist --strip-leading-paths --source-maps && tsc -p tsconfig.build.json --emitDeclarationOnly",
     "prebuild": "pnpm clean",
     "clean": "rm -rf dist tsconfig.build.tsbuildinfo",
+    "check:package": "node scripts/check-package.mjs",
     "prepublishOnly": "npm run build",
     "tests": "vitest --config vitest.config.ts",
     "test-coverage": "vitest run --coverage --config vitest.config.ts",

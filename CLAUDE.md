@@ -8,7 +8,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Commands
 
-- **Build:** `pnpm build` (SWC compilation + TypeScript declarations)
+- **Build:** `pnpm build` (SWC compilation + TypeScript declarations). `.swcrc` has no `jsc.minify` on purpose: its `compress` step removes the hint that `exportInteropAnnotation` writes, and without the hint `import { ConditionBuilder }` fails in a native ES module.
+- **Check the built package:** `pnpm check:package`, after `pnpm build`. It packs the library, puts it into a temporary folder and loads it with `import` and `require()`, also with each peer package missing. The tests load `src`, so nothing else sees a fault of the build.
 - **Clean:** `pnpm clean`
 - **Run all tests:** `pnpm tests`
 - **Run a single test:** `pnpm vitest run tests/condition-builder.test.ts`
