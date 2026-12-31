@@ -96,7 +96,7 @@ function readFromClient(condition: Condition, options: IDeserializationOptions):
 }
 
 const sent = ConditionBuilder.from(JSON.parse(requestBody)).build()
-const condition = ConditionBuilder.from(readFromClient(sent, { fields: ['name', 'status', 'age'], types: { age: 'number' } })).build()
+const condition = ConditionBuilder.from(readFromClient(sent, { fields: ['name', 'status', 'age'], types: { age: 'integer' } })).build()
 ```
 
 The first `from()` checks the shape, so that the function walks a tree that is no deeper than 50 levels. The second one checks the values that the function returned.

@@ -151,8 +151,8 @@ const condition = kendo.deserialize(filter, { fields: PRODUCT_FIELDS, types: PRO
 | none | text, a number, a flag | text. `true` gives `'1'`, `false` gives `'0'` |
 | `'text'` | the same | text. `true` gives `'true'`, `false` gives `'false'` |
 | `'number'` | a number, or a text that is a plain decimal number, such as `'15'` or `'-1.5'` | a number |
-| `'integer'` | a whole number from -2147483648 to 2147483647, or a plain text with one, such as `'15'` | a number |
-| `'bigint'` | a whole number from -9223372036854775808 to 9223372036854775807, or a plain text with one. Beyond 2^53 only the text | a text with its digits, such as `'15'` |
+| `'integer'` | a whole number from -2147483648 to 2147483647, or a plain text with one, such as `'15'` or `'15.0'` | a number |
+| `'bigint'` | a whole number from -9223372036854775808 to 9223372036854775807, or a text with only its digits: `'15'`, and not `'15.0'`. Beyond 2^53 only the text | a text with its digits, such as `'15'` |
 | `'boolean'` | `true`, `false`, `'true'`, `'false'` | a boolean |
 | `'date'` | a day, such as `2026-03-01` | the same text |
 | `'date'` | a moment with its time zone, such as `2026-03-01T10:30:00Z` | a `Date` |
@@ -173,6 +173,7 @@ const condition = kendo.deserialize(filter, { fields: PRODUCT_FIELDS, types: PRO
 
 - **A moment becomes a `Date`.** It is a day, a `T`, a time and a time zone: `Z`, or an offset such as `+02:00`. `2026-03-01T10:30:00.000Z`, which `JSON.stringify()` makes of a `Date`, is one. Your code stores a moment as a `Date` too, and a query library writes both by the same clock. So the time zone of the process makes no difference: the filter finds the rows that the library stored. The text does not always do that: see the table below. A `Date` holds milliseconds, so further digits are cut. SQL Server has a limit of its own: see the paragraph below this list.
 - **A day stays text.** As a `Date` it would be midnight in UTC. In a process outside UTC, a library can write that as another day or with a time, and the filter misses its row. Store the day as text too: a process west of UTC can write a `Date` there as the day before.
+- **For a column of moments, a day means its midnight.** `createdAt lte 2026-03-01` ends at the first moment of that day and leaves out the rest of it, and `eq` finds only a row of midnight. In a `timestamptz` column of PostgreSQL, it is midnight in the time zone of the database session, so the same filter can find other rows in another session. Let the client send moments for such a column: `gte` the first moment, and `lt` the first moment after the range.
 - **For a column of days, name `'date'` only when the client sends days.** A date picker can send the midnight of its user as a moment, such as `2026-03-01T05:00:00.000Z` for 1 March in New York. On SQL Server through Knex and Kysely, `eq` with this moment finds nothing in a column of days, and `gte` loses the day that the user picked. On the other databases, the result can depend on the time zone of the process.
 - **A time without a time zone is refused,** as in `2026-03-01T10:30:00`. Nobody knows which moment it means. If your columns hold the time of a wall clock on purpose, leave the field without a type. Its text then goes to the database as it is.
 - **A day that does not exist is refused,** and so is a year before 1753 or after 9999. The driver of SQL Server takes no `Date` outside these years. In a process outside UTC, the hours at the two ends can still be an error of the database, because the clock of the process shows another year there. That matters if you store `9999-12-31T23:59:59Z` for "no end" and a client filters by it.
