@@ -1,6 +1,6 @@
-import { EntitySchema, MikroORM } from '@mikro-orm/core'
 import type { SqlEntityManager } from '@mikro-orm/postgresql'
 import type { Knex } from 'knex'
+import type { Kysely } from 'kysely'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
 import {
@@ -19,7 +19,7 @@ import { KNOWN_OPERATORS } from '../src/utils'
 import { forKnex, forKysely, forMikroOrm } from './support/adapters'
 import { day, IRow, ROWS, selects } from './support/condition-model'
 import { DATABASES, ILiveDatabase } from './support/databases'
-import { initMikroOrm, MikroDialect } from './support/mikro-orm'
+import { IMikroOrm, MikroVersion, openMikroOrm } from './support/mikro-orm'
 
 /**
  * The promise of the library: one condition selects the same rows through every adapter on every
@@ -168,8 +168,7 @@ interface IPosition {
   fieldMapping?: FieldNameMapping
   /** The query already has the condition `id <= upTo`. */
   upTo?: number
-  /** MikroORM filters by property names, and its queries give the table an alias. */
-  notInMikroOrm?: true
+  usesTableName?: true
 }
 
 const is = (id: number): ConditionItem => item('id', '$eq', id)
@@ -208,7 +207,7 @@ const POSITIONS: IPosition[] = [
     name: 'with every field as table.column',
     place: (condition) => renamed({ $or: [is(1), condition] }, (field) => `${TABLE}.${field}`),
     selected: (hit, id) => id === 1 || hit,
-    notInMikroOrm: true,
+    usesTableName: true,
   },
   {
     name: 'in $or on a query that already has a condition',
@@ -222,6 +221,7 @@ interface IAdapterRun {
   find(condition: Condition, position?: Pick<IPosition, 'fieldMapping' | 'upTo'>): Promise<number[]>
   setQty(condition: Condition, qty: number): Promise<number>
   remove(condition: Condition): Promise<number>
+  close?(): Promise<void>
 }
 
 const ids = (rows: Array<{ id: number }>): number[] => rows.map((row) => Number(row.id))
@@ -250,8 +250,8 @@ const plainKnex = ({ knex }: ILiveDatabase): IKnexQueries => ({
   remove: () => knex(TABLE).delete(),
 })
 
-function mikroOrmKnex(orm: MikroORM): IKnexQueries {
-  const builder = () => (orm.em.fork() as unknown as SqlEntityManager).createQueryBuilder<IRow>('ParityRow')
+function mikroOrmKnex({ orm, entity }: IMikroOrm): IKnexQueries {
+  const builder = () => (orm.em.fork() as unknown as SqlEntityManager).createQueryBuilder<IRow>(entity)
   return {
     select: () => builder().select('id').getKnexQuery(),
     update: (qty) => builder().update({ qty }).getKnexQuery(),
@@ -259,7 +259,13 @@ function mikroOrmKnex(orm: MikroORM): IKnexQueries {
   }
 }
 
-function kyselyRun({ kysely, dialect }: ILiveDatabase): IAdapterRun {
+async function mikroOrmKysely({ orm }: IMikroOrm): Promise<Kysely<any>> {
+  // MikroORM 7 connects on its first query. Before that, getKysely() throws on MySQL
+  await orm.connect()
+  return (orm.em as unknown as { getKysely(): Kysely<any> }).getKysely()
+}
+
+function kyselyRun(dialect: SqlDialect, kysely: Kysely<any>): IAdapterRun {
   return {
     async find(condition, { fieldMapping, upTo } = {}) {
       const query = kysely.selectFrom(TABLE).select('id').orderBy('id')
@@ -276,7 +282,7 @@ function kyselyRun({ kysely, dialect }: ILiveDatabase): IAdapterRun {
   }
 }
 
-const Entity = new EntitySchema<any>({
+const ENTITY = {
   name: 'ParityRow',
   tableName: TABLE,
   properties: {
@@ -287,18 +293,45 @@ const Entity = new EntitySchema<any>({
     active: { type: 'boolean', nullable: true },
     created: { type: 'Date', nullable: true },
   },
-})
+}
 
-function mikroOrmRun(orm: MikroORM, dialect: SqlDialect): IAdapterRun {
+function mikroOrmRun(dialect: SqlDialect, { orm, entity }: IMikroOrm): IAdapterRun {
   return {
     async find(condition, { fieldMapping, upTo } = {}) {
       const filter = forMikroOrm(dialect, condition, fieldMapping)
       const where = upTo === undefined ? filter : { $and: [{ id: { $lte: upTo } }, filter] }
-      return ids(await orm.em.fork().find<{ id: number }>('ParityRow', where as object, { fields: ['id'] as never, orderBy: { id: 'asc' } as never }))
+      return ids((await orm.em.fork().find(entity, where, { fields: ['id'], orderBy: { id: 'asc' } })) as Array<{ id: number }>)
     },
-    setQty: (condition, qty) => orm.em.fork().nativeUpdate('ParityRow', forMikroOrm(dialect, condition) as object, { qty }),
-    remove: (condition) => orm.em.fork().nativeDelete('ParityRow', forMikroOrm(dialect, condition) as object),
+    setQty: (condition, qty) => orm.em.fork().nativeUpdate(entity, forMikroOrm(dialect, condition), { qty }),
+    remove: (condition) => orm.em.fork().nativeDelete(entity, forMikroOrm(dialect, condition)),
   }
+}
+
+interface IAdapter {
+  name: string
+  open(): Promise<IAdapterRun>
+  /** MikroORM filters by property names, and its queries give the table an alias. */
+  hidesTableName?: true
+}
+
+function adaptersOn(dialect: SqlDialect, db: () => ILiveDatabase): IAdapter[] {
+  const direct: IAdapter[] = [
+    { name: 'Knex', open: async () => knexRun(dialect, plainKnex(db())) },
+    { name: 'Kysely', open: async () => kyselyRun(dialect, db().kysely) },
+  ]
+  if (dialect === 'sqlite') return direct
+
+  const through = (version: MikroVersion, run: (mikro: IMikroOrm) => IAdapterRun | Promise<IAdapterRun>) => async () => {
+    const mikro = await openMikroOrm(version, dialect, ENTITY)
+    return { ...(await run(mikro)), close: () => mikro.orm.close() }
+  }
+  return [
+    ...direct,
+    { name: 'MikroORM 6', open: through(6, (mikro) => mikroOrmRun(dialect, mikro)), hidesTableName: true },
+    { name: 'MikroORM 7', open: through(7, (mikro) => mikroOrmRun(dialect, mikro)), hidesTableName: true },
+    { name: 'Knex on a MikroORM 6 query', open: through(6, (mikro) => knexRun(dialect, mikroOrmKnex(mikro))), hidesTableName: true },
+    { name: 'Kysely from MikroORM 7', open: through(7, async (mikro) => kyselyRun(dialect, await mikroOrmKysely(mikro))) },
+  ]
 }
 
 const WRITES: Array<[string, Condition, number[]]> = [
@@ -306,8 +339,6 @@ const WRITES: Array<[string, Condition, number[]]> = [
   ['$notlike on escaped text', item('name', '$notlike', '%100\\%%'), [1, 2, 3, 5, 6, 7, 8, 9, 11, 12, 13]],
   ['a top-level $or', { $or: [item('qty', '$isnull'), item('code', '$eq', 'bb')] }, [2, 5, 8]],
 ]
-
-const MIKRO_DIALECTS: readonly SqlDialect[] = ['postgres', 'mssql'] satisfies MikroDialect[]
 
 it('every operator and every Kendo operator has a row', () => {
   expect(new Set(ITEMS.map(([, { op }]) => op))).toEqual(KNOWN_OPERATORS)
@@ -319,7 +350,6 @@ for (const factory of DATABASES) {
 
   describe.skipIf(skipReason !== null)(skipReason ? `${label} (skipped: ${skipReason})` : label, () => {
     let db: ILiveDatabase
-    let orm: MikroORM | undefined
 
     beforeAll(async () => {
       db = await factory.create()
@@ -333,25 +363,22 @@ for (const factory of DATABASES) {
         t.datetime('created')
       })
       await db.knex(TABLE).insert(ROWS)
-      if (MIKRO_DIALECTS.includes(dialect)) orm = await initMikroOrm(dialect as MikroDialect, Entity)
     }, 60_000)
 
     afterAll(async () => {
-      await orm?.close()
       await db?.knex.schema.dropTableIfExists(TABLE)
       await db?.destroy()
     })
 
-    const adapters: Array<[string, () => IAdapterRun]> = [
-      ['Knex', () => knexRun(dialect, plainKnex(db))],
-      ['Kysely', () => kyselyRun(db)],
-    ]
-    if (MIKRO_DIALECTS.includes(dialect)) {
-      adapters.push(['MikroORM', () => mikroOrmRun(orm!, dialect)], ['Knex on a MikroORM query', () => knexRun(dialect, mikroOrmKnex(orm!))])
-    }
+    describe.each(adaptersOn(dialect, () => db))('$name', ({ name: adapter, open, hidesTableName }) => {
+      const positions = POSITIONS.filter(({ usesTableName }) => !(usesTableName && hidesTableName))
+      let run: IAdapterRun
 
-    describe.each(adapters)('%s', (adapter, run) => {
-      const positions = POSITIONS.filter(({ notInMikroOrm }) => !adapter.includes('MikroORM') || !notInMikroOrm)
+      beforeAll(async () => {
+        run = await open()
+      }, 60_000)
+
+      afterAll(() => run?.close?.())
 
       for (const { name, build, matches, bindsBooleanOrDate } of CASES) {
         const refused = adapter === 'Kysely' && dialect === 'sqlite' && bindsBooleanOrDate
@@ -359,7 +386,7 @@ for (const factory of DATABASES) {
         describe(refused ? `${name} (known defect: Kysely does not convert the value for better-sqlite3)` : name, () => {
           for (const { name: position, place, selected, ...query } of positions) {
             it(position, async () => {
-              const found = run().find(place(build()), query)
+              const found = run.find(place(build()), query)
               if (refused) return expect(found).rejects.toThrow(/SQLite3 can only bind/)
               expect(await found).toEqual(ROWS.filter((row) => selected(matches(row, dialect), row.id)).map((row) => row.id))
             })
@@ -369,7 +396,7 @@ for (const factory of DATABASES) {
 
       it('empty groups alone select every row', async () => {
         for (const empty of [{ $and: [] }, { $or: [] }, { $and: [{ $or: [] }] }]) {
-          expect(await run().find(empty), JSON.stringify(empty)).toEqual(ALL_IDS)
+          expect(await run.find(empty), JSON.stringify(empty)).toEqual(ALL_IDS)
         }
       })
 
@@ -380,12 +407,12 @@ for (const factory of DATABASES) {
         })
 
         it.each(WRITES)('update with %s changes exactly the matching rows', async (_name, condition, matching) => {
-          expect(await run().setQty(condition, 77)).toBe(matching.length)
+          expect(await run.setQty(condition, 77)).toBe(matching.length)
           expect(await db.knex(TABLE).where('qty', 77).orderBy('id').pluck('id')).toEqual(matching)
         })
 
         it.each(WRITES)('delete with %s leaves exactly the other rows', async (_name, condition, matching) => {
-          expect(await run().remove(condition)).toBe(matching.length)
+          expect(await run.remove(condition)).toBe(matching.length)
           expect(await db.knex(TABLE).orderBy('id').pluck('id')).toEqual(ALL_IDS.filter((id) => !matching.includes(id)))
         })
       })

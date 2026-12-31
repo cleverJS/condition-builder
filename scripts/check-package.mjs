@@ -22,10 +22,11 @@ const PEERS = Object.values(ADAPTERS)
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 const { name: NAME, version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
 
-function exportedValues() {
-  const entry = join(root, 'src/index.ts')
-  const { config } = ts.readConfigFile(join(root, 'tsconfig.json'), ts.sys.readFile)
-  const program = ts.createProgram([entry], ts.parseJsonConfigFileContent(config, ts.sys, root).options)
+/** The names that a TypeScript project sees as values, found through `exports.types` of the installed package. */
+function declaredValues(folder) {
+  const entry = join(folder, 'consumer.mts')
+  writeFileSync(entry, `export * from '${NAME}'`)
+  const program = ts.createProgram([entry], { module: ts.ModuleKind.NodeNext, types: [] })
   const checker = program.getTypeChecker()
   const hasValue = (symbol) => {
     if (symbol.declarations?.some(ts.isTypeOnlyImportOrExportDeclaration)) return false
@@ -66,7 +67,6 @@ const construct = (name) => {
 const names = Object.keys(required)
 console.log(JSON.stringify({
   file,
-  isLoaded: require.cache[file]?.exports === required,
   imported: Object.keys(all).filter((name) => !['default', '__esModule', 'module.exports'].includes(name)),
   required: names,
   values: names.filter((name) => required[name] !== undefined),
@@ -85,12 +85,12 @@ function problemsOf(folder, missing, values, result) {
   if (result.failure) return [`does not load: ${result.failure}`]
   const without = (names, others) => names.filter((name) => !others.includes(name)).join(', ')
   const findings = {
-    'loaded another file': result.isLoaded && result.file.startsWith(join(folder, 'node_modules')) ? '' : result.file,
+    'loaded another file': result.file.startsWith(join(folder, 'node_modules')) ? '' : result.file,
     'require() has it, import does not': without(result.required, result.imported),
     'import has it, require() does not': without(result.imported, result.required),
     'import and require() differ': result.different.join(', '),
-    'in src/index.ts, not in the package': without(values, result.values),
-    'in the package, not in src/index.ts': without(result.values, values),
+    'in the types, not in the package': without(values, result.values),
+    'in the package, not in the types': without(result.values, values),
   }
   for (const [adapter, peer] of Object.entries(ADAPTERS)) {
     const error = result.errors[adapter]
@@ -108,15 +108,16 @@ try {
   execFileSync('tar', ['-xzf', tarball, '-C', temp])
   if (!existsSync(join(temp, 'package/dist/index.js'))) throw new Error('the package has no dist/index.js: run `pnpm build` first')
 
-  const values = exportedValues()
-  console.log(`${NAME}@${version}: src/index.ts exports ${values.length} values`)
+  console.log(`${NAME}@${version}`)
   for (const missing of ['nothing', ...PEERS]) {
     const folder = join(temp, 'without', missing)
     const installed = PEERS.filter((peer) => peer !== missing)
     install(folder, installed)
+    const values = declaredValues(folder)
     const result = load(folder, values)
     const problems = problemsOf(folder, missing, values, result)
-    console.log(`${problems.length > 0 ? 'FAILED' : 'ok'}: missing ${missing}, loaded ${result.file ?? 'nothing'}`)
+    const outcome = problems.length > 0 ? 'FAILED' : 'ok'
+    console.log(`${outcome}: missing ${missing}, ${values.length} values in the types, loaded ${result.file ?? 'nothing'}`)
     for (const problem of problems) console.log(`  ${problem}`)
     failed ||= problems.length > 0
   }

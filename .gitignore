@@ -1,5 +1,5 @@
 # NestJS specific
-/node_modules
+node_modules
 /tmp
 
 # Compiled output

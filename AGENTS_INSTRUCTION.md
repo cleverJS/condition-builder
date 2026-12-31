@@ -241,7 +241,7 @@ MikroORM operator mapping notes:
 - `$isnull` → `{ field: null }`
 - A value of `undefined` throws for every operator that needs a value. A range that is not an array of at least two values throws. A negated pattern that is not a string throws.
 
-The Knex and Kysely adapters also work inside MikroORM. MikroORM 6: apply `KnexConditionAdapter` to `em.createQueryBuilder(Entity).select('id').getKnexQuery()` and await that query itself. Do not pass it to `em.getConnection().execute(query)`, which sends the text as `varchar` on SQL Server. MikroORM 7 has no `getKnexQuery()`: apply `KyselyConditionAdapter` to a query from `em.getKysely()`. Both use column names, not property names.
+The Knex and Kysely adapters also work inside MikroORM. MikroORM 6: apply `KnexConditionAdapter` to `em.createQueryBuilder(Entity).select('id').getKnexQuery()` and await that query itself. Do not pass it to `em.getConnection().execute(query)`, which sends the text as `varchar` on SQL Server. MikroORM 7 has no `getKnexQuery()`: apply `KyselyConditionAdapter` to a query from `em.getKysely()`; on MySQL and MariaDB, call `await orm.connect()` once before the first `getKysely()`. Both use column names, not property names.
 
 ### Kendo Filter Adapter (Deserializer)
 

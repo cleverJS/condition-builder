@@ -369,7 +369,7 @@ const adapter = new KnexConditionAdapter({ dialect: 'postgres' })
 | SQLite | `'sqlite'` |
 | SQL Server | `'mssql'` |
 
-The Knex and Kysely adapters are tested on PostgreSQL, MySQL, SQLite and SQL Server, the MikroORM adapter on PostgreSQL and SQL Server. Oracle is not supported.
+The Knex and Kysely adapters are tested on PostgreSQL, MySQL, SQLite and SQL Server, the MikroORM adapter with MikroORM 6 and 7 on PostgreSQL, MySQL and SQL Server. Oracle is not supported.
 
 - The option is required. A missing or unknown name, such as `'postgresql'`, throws in the constructor.
 - The Knex adapter compares the name with the Knex client of the query and throws when they differ. It cannot check a client it does not know.
@@ -503,6 +503,8 @@ MikroORM 7 has no `getKnexQuery()`. Use the Kysely adapter there:
 const apply = new KyselyConditionAdapter({ dialect: 'mssql' }).serialize(condition)
 const rows = await apply(em.getKysely().selectFrom('users').select('id')).execute()
 ```
+
+On MySQL and MariaDB, call `await orm.connect()` once before the first `getKysely()`. MikroORM 7 connects on its first query, and `getKysely()` throws before that.
 
 `@mikro-orm/core` is an optional peer dependency.
 
