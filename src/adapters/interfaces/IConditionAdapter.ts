@@ -42,13 +42,13 @@ export interface IDeserializationLimits {
 }
 
 /** What a field holds, and so what a value of the client is read as. */
-export type FieldType = 'text' | 'number' | 'boolean' | 'date'
+export type FieldType = 'text' | 'number' | 'integer' | 'bigint' | 'boolean' | 'date'
 
 /**
  * The type of a field, under the name that the condition gets: `id` for `{ EntryId: 'id' }`.
  *
  * @example
- * { id: 'number', price: 'number', paid: 'boolean', createdAt: 'date' }
+ * { id: 'integer', price: 'number', paid: 'boolean', createdAt: 'date' }
  */
 export type FieldTypes = Readonly<Record<string, FieldType>>
 
@@ -61,14 +61,16 @@ export interface IDeserializationOptions extends IDeserializationLimits {
   /**
    * What the column of a field really holds. A value of the client that does not fit the type throws.
    * - `'number'` and `'boolean'` put a number or a boolean into the condition, also for a text such as `'15'` or `'true'`.
-   * - `'date'` only checks the value and leaves it as it is.
+   * - `'integer'` does so for a whole number that fits into 32 bits, the range of an `integer` or `int` column.
+   * - `'bigint'` puts a text of digits into the condition, for a whole number that fits into a `bigint` column.
+   * - `'date'` leaves a day such as `'2026-03-01'` a text, and makes a `Date` of a moment with its time zone.
    * - `'text'` makes a number and a boolean of the client a text: `true` becomes `'true'`.
    *
    * Without a type they become text too, but `true` becomes `'1'` and `false` becomes `'0'`. The database converts the text
    * to the type of the column.
    *
-   * Never give `'number'` or `'boolean'` to a column of text. That takes the protection away from this field: on some
-   * databases the query then fails because of rows that the caller may not see, and so tells the caller about them.
+   * Never give `'number'`, `'integer'` or `'boolean'` to a column of text. That takes the protection away from this field:
+   * on some databases the query then fails because of rows that the caller may not see, and so tells the caller about them.
    */
   types?: FieldTypes
 }

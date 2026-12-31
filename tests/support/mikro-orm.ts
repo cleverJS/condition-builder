@@ -17,10 +17,14 @@ export interface IMikroOrm {
   entity: EntitySchema<any>
 }
 
+export type MikroSettings = Partial<Pick<Parameters<typeof MikroORM.init>[0] & object, 'forceUtcTimezone'>>
+
+/** @param settings - By default those that read what Knex wrote: it sends local time to MySQL and UTC to SQL Server */
 export async function openMikroOrm(
   version: MikroVersion,
   dialect: Exclude<SqlDialect, 'sqlite'>,
-  definition: ConstructorParameters<typeof EntitySchema<any>>[0]
+  definition: ConstructorParameters<typeof EntitySchema<any>>[0],
+  settings: MikroSettings = { forceUtcTimezone: dialect !== 'mysql' }
 ): Promise<IMikroOrm> {
   const lib = MIKRO_ORM[version]
   // Without its own node_modules, tests/mikro-orm-7 finds version 6 of the root package
@@ -43,8 +47,7 @@ export async function openMikroOrm(
     dbName: pathname.slice(1),
     entities: [entity],
     allowGlobalContext: true,
-    // Knex fills the tables: it sends local time to MySQL and UTC to SQL Server
-    forceUtcTimezone: dialect !== 'mysql',
+    ...settings,
     driverOptions: dialect === 'mssql' ? { options: { trustServerCertificate: true } } : undefined,
   } as Parameters<typeof MikroORM.init>[0])
   return { orm, entity }

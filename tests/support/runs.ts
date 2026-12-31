@@ -4,7 +4,7 @@ import { Condition, SqlDialect } from '../../src'
 
 import { forKnex, forKysely, forMikroOrm } from './adapters'
 import { ILiveDatabase } from './databases'
-import { IMikroOrm, openMikroOrm } from './mikro-orm'
+import { IMikroOrm, MikroSettings, openMikroOrm } from './mikro-orm'
 
 /** One library on one database, and what it does with the rows of a table that a condition selects. */
 export interface IRun {
@@ -31,7 +31,12 @@ function mikroOrmRun(dialect: SqlDialect, { orm, entity }: IMikroOrm): IRun {
 }
 
 /** Every library that the tests run on this database. Knex and Kysely need only the name of the table, MikroORM the entity. */
-export function runsOn(dialect: SqlDialect, db: () => ILiveDatabase, definition: Entity): Array<{ name: string; open: () => Promise<IRun> | IRun }> {
+export function runsOn(
+  dialect: SqlDialect,
+  db: () => ILiveDatabase,
+  definition: Entity,
+  settings?: MikroSettings
+): Array<{ name: string; open: () => Promise<IRun> | IRun }> {
   const table = definition.tableName
   const query = (): Knex.QueryBuilder => db().knex(table)
   const direct = [
@@ -55,7 +60,7 @@ export function runsOn(dialect: SqlDialect, db: () => ILiveDatabase, definition:
   if (dialect === 'sqlite') return direct
   return [
     ...direct,
-    { name: 'MikroORM 6', open: async () => mikroOrmRun(dialect, await openMikroOrm(6, dialect, definition)) },
-    { name: 'MikroORM 7', open: async () => mikroOrmRun(dialect, await openMikroOrm(7, dialect, definition)) },
+    { name: 'MikroORM 6', open: async () => mikroOrmRun(dialect, await openMikroOrm(6, dialect, definition, settings)) },
+    { name: 'MikroORM 7', open: async () => mikroOrmRun(dialect, await openMikroOrm(7, dialect, definition, settings)) },
   ]
 }

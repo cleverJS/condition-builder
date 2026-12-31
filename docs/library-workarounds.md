@@ -27,6 +27,7 @@ The table has one row for each entry of this page: the package that behaves unex
 | Knex | [The client can be a class](#the-client-can-be-a-class) | nothing |
 | Knex | [Nested groups are written late](#nested-groups-are-written-late) | a later change of a condition is not checked. **Not cured** |
 | Kysely | [Kysely on SQLite cannot send a boolean or a `Date`](#kysely-on-sqlite-cannot-send-a-boolean-or-a-date) | an error of the driver. **Not cured** |
+| Knex, Kysely | [A `Date` goes to SQL Server in steps of 1/300 of a second](#a-date-goes-to-sql-server-in-steps-of-1300-of-a-second) | a filter by single milliseconds misses its row, or finds one more. **Not cured** |
 | Databases | [An empty `IN ()` is an error](#an-empty-in--is-an-error) | `1 = 0` or `1 = 1` in the query, `1 = ?` through Knex |
 | Databases | [SQL Server reads `[` in a pattern](#sql-server-reads--in-a-pattern) | `\[` in escaped text |
 | Databases | [Not every database has an escape character](#not-every-database-has-an-escape-character) | `escape ?` after every `LIKE` |
@@ -112,6 +113,17 @@ The driver `better-sqlite3` takes only numbers, text, big integers, buffers and 
 - **It can go** when the tests with "known defect" in their name fail in `tests/adapter-parity.test.ts` and in `tests/client-value-databases.test.ts`. They expect this error.
 
 ## The databases
+
+### A `Date` goes to SQL Server in steps of 1/300 of a second
+
+Knex and Kysely send every `Date` to SQL Server as the type `datetime`. That type counts in steps of 1/300 of a second, so `.123` becomes `.1233333` and `.999` becomes the next second. A column `datetime2` or `datetimeoffset` is finer, and the two values differ. `= 12:00:00.123` then finds nothing, and `<= 23:59:59.999` also returns the first moment of the next day. Whole seconds are exact. MikroORM sends a text, which is exact in these two types.
+
+A column `datetime` has the same steps itself, so `= 12:00:00.123` finds its row there. But `<= 23:59:59.999` returns the first moment of the next day there too, through every library and also as text.
+
+- **The library does not cure this.** It could write a `Date` as text for SQL Server. But the option `useUTC` of the driver decides by which clock a `Date` is written, and the adapter cannot see it. In a service with `useUTC: false`, such a text would search hours beside the rows.
+- **For a service:** ask for a range with whole seconds, `>=` the first moment and `<` the first moment after the range. This holds for a `Date` in your own code as well, and it was so in 2.x. For the filter of a client, [Give a value its type](client-filters.md#give-a-value-its-type) says when to leave a field without the type `'date'`.
+- **With Knex, a setting makes it exact.** The option `mapBinding` of the `mssql` client chooses the type of a parameter: `connection: { options: { mapBinding: (value) => (value instanceof Date ? { type: TYPES.DateTime2, value } : undefined) } }`, with `TYPES` from `tedious`. Knex reads it only from `connection.options`. In another place it does nothing, and nothing reports it. It holds for every query of that Knex instance. Do not set it when you have columns of the type `datetime`: their rows are then the ones that are missed.
+- **It can go** when the tests with "known defect" in their name fail for SQL Server in `tests/client-value-databases.test.ts`. They expect today's rows.
 
 ### An empty `IN ()` is an error
 

@@ -65,22 +65,43 @@ const TAKEN: Array<[type: FieldType | undefined, sent: unknown, inCondition: unk
   ['number', '007', 7],
   ['number', '9007199254740991', 9007199254740991],
   ['number', '-9007199254740991', -9007199254740991],
+  ['integer', 15, 15],
+  ['integer', '15', 15],
+  ['integer', '-3', -3],
+  ['integer', '15.0', 15],
+  ['integer', 2147483647, 2147483647],
+  ['integer', '2147483647', 2147483647],
+  ['integer', -2147483648, -2147483648],
+  ['integer', '-2147483648', -2147483648],
+  // A text also for a small number: a column has one type
+  ['bigint', 15, '15'],
+  ['bigint', '15', '15'],
+  ['bigint', -3, '-3'],
+  ['bigint', '007', '7'],
+  ['bigint', -0, '0'],
+  ['bigint', '-0', '0'],
+  ['bigint', 3000000000, '3000000000'],
+  ['bigint', Number.MAX_SAFE_INTEGER, '9007199254740991'],
+  ['bigint', Number.MIN_SAFE_INTEGER, '-9007199254740991'],
+  ['bigint', '9007199254740993', '9007199254740993'],
+  ['bigint', '9223372036854775807', '9223372036854775807'],
+  ['bigint', '-9223372036854775808', '-9223372036854775808'],
   ['boolean', true, true],
   ['boolean', false, false],
   ['boolean', 'true', true],
   ['boolean', 'false', false],
+  // A day stays a text, and a moment becomes a Date
+  ...['2026-03-01', '2024-02-29', '1753-01-01', '9999-12-31', DATE].map((date): [FieldType, unknown, unknown] => ['date', date, date]),
   ...[
-    '2026-03-01',
-    '2024-02-29',
-    '2026-03-01T10:30',
-    '2026-03-01T10:30:00',
-    '2026-03-01T10:30:00.123',
-    '2026-03-01T10:30:00.000Z',
-    '2026-03-01T10:30Z',
-    '2026-03-01T00:00:00+05:30',
-    '2026-03-01T23:59:59.999999999-08:00',
-    DATE,
-  ].map((date): [FieldType, unknown, unknown] => ['date', date, date]),
+    ['2026-03-01T10:30:00.123Z', '2026-03-01T10:30:00.123Z'],
+    ['2026-03-01T10:30Z', '2026-03-01T10:30:00.000Z'],
+    ['2026-03-01T00:00:00+05:30', '2026-02-28T18:30:00.000Z'],
+    ['2026-03-01T10:30:00+23:59', '2026-02-28T10:31:00.000Z'],
+    ['2026-03-01T23:59:59.999999999-08:00', '2026-03-02T07:59:59.999Z'],
+    ['2026-02-28T24:00:00Z', '2026-03-01T00:00:00.000Z'],
+    ['1753-01-01T00:00:00Z', '1753-01-01T00:00:00.000Z'],
+    ['9999-12-31T23:59:59Z', '9999-12-31T23:59:59.000Z'],
+  ].map(([sent, moment]): [FieldType, unknown, unknown] => ['date', sent, new Date(moment)]),
 ]
 
 const REFUSED: Record<Exclude<FieldType, 'text'>, unknown[]> = {
@@ -88,6 +109,16 @@ const REFUSED: Record<Exclude<FieldType, 'text'>, unknown[]> = {
     ...['abc', '', ' ', ' 15 ', '15\n', '1e3', '0x10', '+5', '.5', '5.', '1,5', '1_000', '--5', '٣', 'NaN', 'Infinity', 'true'],
     ...['9007199254740992', '-9007199254740992', '9007199254740993.0', TOO_LONG],
     ...[true, false, NaN, Infinity, -Infinity, DATE, {}, [15]],
+  ],
+  integer: [
+    ...[1.5, '1.5', 0.1, 2147483648, '2147483648', -2147483649, '-2147483649', 99999999999, 1e20, '9007199254740993', TOO_LONG],
+    ...['abc', '', ' 15', '1e3', '0x10', 'true', true, false, NaN, Infinity, DATE, {}, [15]],
+  ],
+  bigint: [
+    ...['9223372036854775808', '-9223372036854775809', '9999999999999999999', TOO_LONG],
+    // JSON.parse() has rounded these numbers
+    ...[9007199254740992, -9007199254740992, JSON.parse('9007199254740993'), 1e20],
+    ...[1.5, '1.5', '15.0', 'abc', '', ' ', ' 15', '15\n', '+5', '1e3', '0x10', '15n', '٣', 'true', true, false, NaN, Infinity, 5n, DATE, {}, [15]],
   ],
   boolean: [1, 0, '1', '0', 'TRUE', ' true', 'yes', '', NaN, DATE, {}, [true]],
   date: [
@@ -102,15 +133,22 @@ const REFUSED: Record<Exclude<FieldType, 'text'>, unknown[]> = {
       '2026-03-01T10:30:00.0123456789',
       '2026-03-01t10:30z',
     ],
-    ...['2026-03-01T24:00', '2026-03-01T25:00', '2026-03-01T10:60', '2026-03-01T10:30:60', '2026-03-01T10:30+24:00', '2026-03-01T10:30+0530'],
+    // Nobody knows which moment a time without a zone means
+    ...['2026-03-01T10:30', '2026-03-01T10:30:00', '2026-03-01T10:30:00.123'],
+    ...['2026-03-01T24:01Z', '2026-03-01T25:00Z', '2026-03-01T10:60Z', '2026-03-01T10:30:60Z', '2026-03-01T10:30+24:00', '2026-03-01T10:30+0530'],
+    ...['0000-01-01', '1752-12-31', '1752-12-31T23:59:59Z', '1753-01-01T00:00:00+05:30', '9999-12-31T23:59:59-10:00'],
+    ...[new Date('1752-12-31T23:59:59Z'), new Date('+010000-01-01T00:00:00Z')],
     ...[5, 0, 1772361000000, true, NaN, new Date(NaN), {}, ['2026-03-01']],
   ],
 }
 const WANTED = {
   number: "a finite number, also as text such as '15' or '-1.5', up to 9007199254740991",
+  integer: "a whole number from -2147483648 to 2147483647, also as text such as '15'",
+  bigint: 'a whole number from -9223372036854775808 to 9223372036854775807, and as text where it is beyond 9007199254740991',
   boolean: 'true or false, also as text',
-  date: "a date such as '2026-03-01' or '2026-03-01T10:30:00Z', for a day that exists",
+  date: "a day such as '2026-03-01', or a moment with its time zone such as '2026-03-01T10:30:00Z', from 1753 to 9999",
 }
+const EACH_TYPE = [undefined, 'text', 'number', 'integer', 'bigint', 'boolean', 'date'] as const
 
 const EQUALITIES = { eq: '$eq', neq: '$ne' } as const
 const COMPARISONS = { gt: '$gt', gte: '$gte', lt: '$lt', lte: '$lte' } as const
@@ -144,6 +182,12 @@ describe('the value of a client becomes the type that the server names', () => {
       }
       if (isScalar(sent) && isScalar(inCondition)) {
         expect(read('in', [sent, sent], options)).toEqual({ field: 'column', op: '$in', value: [inCondition, inCondition] })
+      } else if (isScalar(sent) && inCondition instanceof Date) {
+        expect(() => read('in', ['2026-03-01', sent], options)).toThrow(
+          new ConditionInputError(
+            "Kendo 'in' filter for field 'Sent' takes days such as '2026-03-01' and no moments: a condition holds no Date in a list"
+          )
+        )
       } else {
         expect(() => read('in', [sent], options)).toThrow(/^(condition \(field 'Sent'\): \$in|Kendo 'in' filter for field 'Sent') requires an array/)
       }
@@ -208,15 +252,38 @@ describe('the value of a client becomes the type that the server names', () => {
     }
   })
 
+  it.each([undefined, 'text'] as const)('a text with the character NUL is refused with every operator. The type of the field: %s', (type) => {
+    const refusal = (place: string): Error => new ConditionInputError(`${place} takes no text with the character NUL`)
+    const options = optionsFor(type)
+    const withoutText = ['in', 'isnull', 'isnotnull', 'isempty', 'isnotempty', 'isnullorempty', 'isnotnullorempty']
+    const withText = Object.values(EKendoOperator).filter((operator) => !withoutText.includes(operator))
+    expect(withText).toHaveLength(12)
+    for (const sent of ['\0', 'a\0b', 'a\0']) {
+      for (const operator of withText) {
+        expect(() => read(operator, sent, options), operator).toThrow(refusal(`Kendo '${operator}' filter for field 'Sent'`))
+      }
+      expect(() => read('in', ['a', sent], options)).toThrow(refusal("Kendo 'in' filter for field 'Sent'"))
+      expect(() => resolveValue('Sent', sent, options)).toThrow(refusal("Field 'Sent'"))
+      expect(() => resolveValue('Sent', ['a', sent], options)).toThrow(refusal("Field 'Sent'"))
+    }
+    expect(read('eq', 'a\\0b', options)).toEqual({ field: 'column', op: '$eq', value: 'a\\0b' })
+  })
+
+  it('NUL in a condition of the server stays', () => {
+    const condition: Condition = { field: 'column', op: '$eq', value: 'a\0b' }
+    expect(ConditionBuilder.from(condition).build()).toEqual(condition)
+    expect(new ConditionBuilder().where('column').eq('a\0b').build()).toEqual(condition)
+  })
+
   it('an empty list stays a list', () => {
-    for (const type of [undefined, 'text', 'number', 'boolean', 'date'] as const) {
+    for (const type of EACH_TYPE) {
       expect(read('in', [], optionsFor(type))).toEqual({ field: 'column', op: '$in', value: [] })
       expect(resolveValue('Sent', [], optionsFor(type))).toEqual([])
     }
   })
 })
 
-describe.each([undefined, 'text', 'number', 'boolean', 'date'] as const)('the operators for the type %s', (type) => {
+describe.each(EACH_TYPE)('the operators for the type %s', (type) => {
   const options = optionsFor(type)
 
   it('null means IS NULL and IS NOT NULL, and nothing else', () => {
@@ -304,7 +371,7 @@ describe('the option `types`', () => {
   })
 
   const NO_MAP = "'types' must be a map { name: type }, got"
-  const ONE_OF = 'It must be one of text, number, boolean, date'
+  const ONE_OF = 'It must be one of text, number, integer, bigint, boolean, date'
   const MISTAKES: Array<[name: string, types: unknown, message: string]> = [
     ['null', null, `${NO_MAP} null`],
     ['a list', ['number'], `${NO_MAP} an array`],
@@ -418,7 +485,7 @@ describe('resolveValue() in a deserializer of a service, as docs/custom-adapters
   })
 
   it('null and undefined come back, and from() decides', () => {
-    for (const type of [undefined, 'text', 'number', 'boolean', 'date'] as const) {
+    for (const type of EACH_TYPE) {
       const options: IDeserializationOptions = { fields: ['title'], types: type && { title: type } }
       expect(resolveValue('title', undefined, options)).toBeUndefined()
       expect(resolveValue('title', [null, undefined], options)).toEqual([null, undefined])

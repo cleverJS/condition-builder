@@ -1,6 +1,15 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
-import { Condition, FieldTypes, IDeserializationOptions, KendoFilter, KendoFilterAdapter, KendoOperator } from '../src'
+import {
+  Condition,
+  ConditionInputError,
+  FieldTypes,
+  IDeserializationOptions,
+  KendoFilter,
+  KendoFilterAdapter,
+  KendoOperator,
+  SqlDialect,
+} from '../src'
 
 import { DATABASES, ILiveDatabase } from './support/databases'
 import { DATE_COLUMN, IRun, runsOn } from './support/runs'
@@ -105,6 +114,58 @@ const ENTITY = {
   },
 }
 
+const BIGINT_TABLE = 'cb_client_bigint'
+/** The third and the fourth are one number in JavaScript. */
+const BIGINTS = ['15', '3000000000', '9007199254740992', '9007199254740993', '9223372036854775807', '-9223372036854775808']
+const BIGINT_FILTERS: Array<[operator: KendoOperator, value: unknown, ids: number[]]> = [
+  ['eq', 15, [1]],
+  ['eq', '15', [1]],
+  ['eq', 3000000000, [2]],
+  ['eq', '9007199254740993', [4]],
+  ['neq', '9007199254740993', [1, 2, 3, 5, 6]],
+  ['eq', '9223372036854775807', [5]],
+  ['eq', '-9223372036854775808', [6]],
+  ['gt', 3000000000, [3, 4, 5]],
+  ['gt', '9007199254740992', [4, 5]],
+  ['lt', '9223372036854775807', [1, 2, 3, 4, 6]],
+  ['in', [15, '3000000000'], [1, 2]],
+  ['in', ['9007199254740993'], [4]],
+  ['in', ['9007199254740993', '9223372036854775807'], [4, 5]],
+]
+
+const BIGINT_ENTITY = {
+  name: 'ClientBigintRow',
+  tableName: BIGINT_TABLE,
+  properties: { wide: { type: 'bigint', primary: true }, id: { type: 'number' } },
+}
+
+const DATES_TABLE = 'cb_client_dates'
+const DAY = '2026-03-01'
+/** In the time zone of this process it is the next day. The milliseconds are no multiple of 1/300 of a second. */
+const MOMENT = '2026-03-01T22:30:00.123Z'
+/** The moment, an hour before, an hour after, and the first moment of the next day. */
+const MOMENTS = [MOMENT, '2026-03-01T21:30:00.123Z', '2026-03-01T23:30:00.123Z', '2026-03-02T00:00:00.000Z']
+const END_OF_DAY = '2026-03-01T23:59:59.999Z'
+/** One moment as clients can write it. The last one has an offset that no database takes as text. */
+const FORMS = [MOMENT, '2026-03-01T22:30:00.1230000Z', '2026-03-02T00:30:00.123+02:00', '2026-03-02T22:29:00.123+23:59']
+/** The columns for a moment. The table has one more, for a day. */
+const MOMENT_COLUMNS: Record<SqlDialect, string[]> = {
+  postgres: ['timestamptz(3)', 'timestamp(3)'],
+  mssql: ['datetimeoffset(3)', 'datetime2(3)', 'datetime'],
+  mysql: ['timestamp(3)', 'datetime(3)'],
+  sqlite: ['datetime'],
+}
+
+const datesEntity = (columns: string[]) => ({
+  name: 'ClientDatesRow',
+  tableName: DATES_TABLE,
+  properties: {
+    id: { type: 'number', primary: true },
+    day: { type: 'date', nullable: true },
+    ...Object.fromEntries(columns.map((columnType, index) => [`moment${index}`, { type: 'Date', columnType, nullable: true }])),
+  },
+})
+
 for (const { dialect, label, skipReason, create } of DATABASES) {
   describe.skipIf(skipReason !== null)(skipReason ? `${label} (skipped: ${skipReason})` : label, () => {
     let db: ILiveDatabase
@@ -167,6 +228,19 @@ for (const { dialect, label, skipReason, create } of DATABASES) {
         }
       )
 
+      it("with the type 'integer' a number that the column cannot hold is refused, and another one finds its rows", async () => {
+        const options: IDeserializationOptions = { fields: FIELDS, types: { qty: 'integer' } }
+        for (const value of [1.5, 99999999999, 1e20]) {
+          for (const operator of ['eq', 'gt'] as const) {
+            expect(() => conditionOf(['qty', operator, value, []], options), `${operator} ${value}`).toThrow(ConditionInputError)
+          }
+        }
+        for (const value of [15, '15']) {
+          expect(await run.find(conditionOf(['qty', 'eq', value, []], options))).toEqual([2])
+          expect(await run.find(conditionOf(['qty', 'gte', value, []], options))).toEqual([2, 3])
+        }
+      })
+
       describe('a value of another type for a column of text gives the rows of the caller, whatever the other rows hold', () => {
         const others = (own: number[]): number[] => ROWS.map(({ id }) => id).filter((id) => !own.includes(id))
 
@@ -201,6 +275,125 @@ for (const { dialect, label, skipReason, create } of DATABASES) {
           await expect(run.find(conditionOf(filter, WITHOUT))).rejects.toThrow(/Conversion failed when converting the n?varchar value '5\.5'/)
           expect(await run.find(conditionOf(filter, WITH))).toEqual([2, 3])
         })
+      })
+    })
+
+    describe.each(runsOn(dialect, () => db, BIGINT_ENTITY))("$name, a primary key with the type 'bigint'", ({ open }) => {
+      let run: IRun
+
+      const conditionFor = (operator: KendoOperator, value: unknown): Condition =>
+        new KendoFilterAdapter().deserialize({ field: 'wide', operator, value }, { fields: ['wide'], types: { wide: 'bigint' } }).build()
+
+      beforeAll(async () => {
+        run = await open()
+        await db.knex.schema.dropTableIfExists(BIGINT_TABLE)
+        await db.knex.schema.createTable(BIGINT_TABLE, (t) => {
+          t.specificType('wide', 'bigint').primary()
+          t.integer('id')
+        })
+        await db.knex(BIGINT_TABLE).insert(BIGINTS.map((wide, index) => ({ wide, id: index + 1 })))
+      }, 60_000)
+
+      afterAll(async () => {
+        await run?.close?.()
+        await db?.knex.schema.dropTableIfExists(BIGINT_TABLE)
+      })
+
+      it.each(BIGINT_FILTERS)('%s %j finds its rows', async (operator, value, ids) => {
+        expect(await run.find(conditionFor(operator, value))).toEqual(ids)
+      })
+
+      it('a value that the column cannot hold is refused, and a number that JavaScript has rounded', () => {
+        for (const value of [1.5, 'abc', '9223372036854775808', JSON.parse('9007199254740993')]) {
+          expect(() => conditionFor('eq', value), String(value)).toThrow(ConditionInputError)
+        }
+      })
+    })
+
+    const columns = MOMENT_COLUMNS[dialect]
+    const entity = datesEntity(columns)
+    const withDefaults = runsOn(dialect, () => db, entity, {}).filter(({ name }) => name.startsWith('MikroORM'))
+    const dateRuns = [...runsOn(dialect, () => db, entity), ...withDefaults.map((run) => ({ ...run, name: `${run.name} with its default settings` }))]
+
+    describe.each(dateRuns)('$name, dates that the library itself wrote', ({ name: adapter, open }) => {
+      const takesNoDate = adapter === 'Kysely' && dialect === 'sqlite'
+      /** `datetime` of SQL Server keeps the same steps itself: a moment finds its row, and the end of a day is midnight for every library. */
+      const isRounded = (type: string): boolean => dialect === 'mssql' && /^(Knex|Kysely)$/.test(adapter) && type !== 'datetime'
+      let run: IRun
+
+      type Test = [operator: KendoOperator, value: string | string[]]
+      const find = (field: string, tests: Test[], types?: FieldTypes): Promise<number[]> => {
+        const filter: KendoFilter = { logic: 'and', filters: tests.map(([operator, value]) => ({ field, operator, value })) }
+        return run.find(new KendoFilterAdapter().deserialize(filter, { fields: [field], types }).build())
+      }
+      const search = (field: string, ...tests: Test[]): Promise<number[]> => find(field, tests, { [field]: 'date' })
+
+      beforeAll(async () => {
+        run = await open()
+        await db.knex.schema.dropTableIfExists(DATES_TABLE)
+        await db.knex.schema.createTable(DATES_TABLE, (t) => {
+          t.integer('id').primary()
+          t.specificType('day', 'date')
+          columns.forEach((type, index) => t.specificType(`moment${index}`, type))
+        })
+        await db.knex(DATES_TABLE).insert(MOMENTS.map((_moment, index) => ({ id: index + 1 })))
+        for (const [index, moment] of MOMENTS.entries()) {
+          const moments = Object.fromEntries(columns.map((_type, column) => [`moment${column}`, new Date(moment)]))
+          await run.update({ field: 'id', op: '$eq', value: index + 1 }, { day: index === 0 ? DAY : '2026-02-28', ...(takesNoDate ? {} : moments) })
+        }
+      }, 60_000)
+
+      afterAll(async () => {
+        await run?.close?.()
+        await db?.knex.schema.dropTableIfExists(DATES_TABLE)
+      })
+
+      it('a day finds its row in a column of days', async () => {
+        expect(await search('day', ['eq', DAY])).toEqual([1])
+        expect(await search('day', ['gte', DAY])).toEqual([1])
+        expect(await search('day', ['lt', DAY])).toEqual([2, 3, 4])
+        expect(await search('day', ['in', [DAY, '2026-03-02']])).toEqual([1])
+      })
+
+      const named = columns.map((type, index) => [type, `moment${index}`])
+
+      it.each(named.filter(() => takesNoDate))(
+        'a moment for a column %s is an error (known defect: Kysely does not convert the value for better-sqlite3)',
+        async (_type, field) => {
+          await expect(search(field, ['eq', MOMENT])).rejects.toThrow(/SQLite3 can only bind/)
+        }
+      )
+
+      it.each(named.filter(([type]) => !takesNoDate && !isRounded(type)))('a moment finds its row in a column %s', async (type, field) => {
+        for (const form of FORMS) {
+          expect(await search(field, ['eq', form]), form).toEqual([1])
+          expect(await search(field, ['gte', form]), form).toEqual([1, 3, 4])
+          expect(await search(field, ['lt', form]), form).toEqual([2])
+        }
+        const untilEndOfDay = dialect === 'mssql' && type === 'datetime' ? [1, 2, 3, 4] : [1, 2, 3]
+        expect(await search(field, ['lte', END_OF_DAY])).toEqual(untilEndOfDay)
+      })
+
+      it.each(named.filter(([type]) => isRounded(type)))(
+        'a moment is rounded for a column %s, and only its text is exact (known defect: the library sends a Date as datetime)',
+        async (_type, field) => {
+          for (const form of FORMS) {
+            expect(await search(field, ['eq', form]), form).toEqual([])
+            expect(await search(field, ['gte', form]), form).toEqual([3, 4])
+            expect(await search(field, ['lt', form]), form).toEqual([1, 2])
+          }
+          expect(await search(field, ['lte', END_OF_DAY])).toEqual([1, 2, 3, 4])
+
+          expect(await find(field, [['eq', MOMENT]]), 'as text').toEqual([1])
+          expect(await find(field, [['gte', MOMENT]]), 'as text').toEqual([1, 3, 4])
+          expect(await find(field, [['lte', END_OF_DAY]]), 'as text').toEqual([1, 2, 3])
+        }
+      )
+
+      it.each(named.filter(() => !takesNoDate))('a range of whole seconds finds its rows in a column %s', async (_type, field) => {
+        expect(await search(field, ['gte', '2026-03-01T22:00Z'], ['lt', '2026-03-01T23:00Z'])).toEqual([1])
+        expect(await search(field, ['gte', '2026-03-01T00:00Z'], ['lt', '2026-03-02T00:00Z'])).toEqual([1, 2, 3])
+        expect(await search(field, ['eq', '2026-03-02T00:00:00Z'])).toEqual([4])
       })
     })
   })

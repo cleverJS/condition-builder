@@ -1,7 +1,7 @@
 export { ConditionInputError } from './condition-input-error'
 export { deepClone } from './deep-clone'
 export { isConditionGroup, isSimpleValue, isComparisonValue, isRangeValue, isUnusableValue } from './type-guards'
-export { readClientValue, writeNumber } from './client-value'
+export { readClientValue, refuseNul, writeNumber } from './client-value'
 export { fieldResolver, mapFieldName, resolveField, resolveValue } from './field-mapping'
 export { completeLikePattern, escapeLikeValue, toMssqlLikePattern } from './escape-like'
 export { likeOperator, requireDialect } from './dialect'

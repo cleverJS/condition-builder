@@ -9,6 +9,7 @@ import {
   MAX_NESTING_DEPTH,
   quote,
   readClientValue,
+  refuseNul,
   requireLevel,
   validateCondition,
   writeNumber,
@@ -106,6 +107,7 @@ function escapedText(operator: KendoOperator, field: string, value: unknown): st
   if (isUnusableValue(value)) {
     throw new ConditionInputError(`Kendo '${operator}' filter for field ${quote(field)} requires a finite number, got ${String(value)}`)
   }
+  refuseNul(value, `Kendo '${operator}' filter for field ${quote(field)}`)
   // eslint-disable-next-line @typescript-eslint/no-base-to-string -- the first check leaves no object
   return escapeLikeValue(typeof value === 'number' ? writeNumber(value) : String(value))
 }
@@ -147,7 +149,13 @@ const KENDO_CONVERTERS: Record<string, KendoConverter> = {
     if (!Array.isArray(value) || !value.every((v) => typeof v === 'string' || typeof v === 'number')) {
       throw new ConditionInputError(`Kendo 'in' filter for field ${quote(field)} requires an array of strings or numbers`)
     }
-    return { field, op: '$in', value: value.map(read) as SimpleValueArray }
+    const values = value.map(read)
+    if (values.some((one) => one instanceof Date)) {
+      throw new ConditionInputError(
+        `Kendo 'in' filter for field ${quote(field)} takes days such as '2026-03-01' and no moments: a condition holds no Date in a list`
+      )
+    }
+    return { field, op: '$in', value: values as SimpleValueArray }
   },
   // Negated pattern operators use $notilike so that an operator and its
   // negation stay case-insensitive symmetrically

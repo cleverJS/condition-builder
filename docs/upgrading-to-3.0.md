@@ -132,25 +132,36 @@ Nothing in this step is needed for safety: the protection is on without it. The 
 
 In 2.x a value of a filter reached the condition with the type that the client chose. A client could send a number for a column of text, and SQL Server then converts the column and not the value, as MySQL does in an `update` and a `delete`. Their answer can depend on rows that the caller may not see. So 3.0 gives every value a type that the server chose. Without a word from you, a number or a boolean of the client becomes text:
 
-| The client sends | 2.x | 3.0 | 3.0 with `types: { id: 'number' }` |
+| The client sends | 2.x | 3.0 | 3.0 with `types: { id: 'integer' }` |
 |---|---|---|---|
 | `EntryId eq 15` | `value: 15` | `value: '15'` | `value: 15` |
 | `EntryId eq '15'` | `value: '15'` | `value: '15'` | `value: 15` |
 | `EntryId eq 'abc'` | `value: 'abc'` | `value: 'abc'` | a `ConditionInputError` |
 
 ```typescript
-const condition = kendo.deserialize(filter, { fields: ['name', { EntryId: 'id' }], types: { id: 'number' } }).build()
+const condition = kendo.deserialize(filter, { fields: ['name', { EntryId: 'id' }], types: { id: 'integer' } }).build()
 ```
 
-For a column of numbers, of flags or of dates, a filter selects the same rows as before as long as its value fits the column, because the database converts the text to the type of the column. **On SQL Server, give the type `'number'` to each numeric column that a user can filter by:** the first place of this list is the reason. Look for these places, and give their fields a type:
+For a column of numbers, of flags or of dates, a filter selects the same rows as before as long as its value fits the column, because the database converts the text to the type of the column. **On SQL Server, give a type to each numeric column that a user can filter by: `'integer'` for `int`, `'bigint'` for `bigint`, and `'number'` for a column with decimal places. On PostgreSQL, give `'integer'` and `'bigint'` in the same way.** A primary key is such a column too. The first place of this list is the reason. Look for these places, and give their fields a type:
 
-- **A number that does not fit its column** is an error of the database, so a 500, with every operator. On SQL Server that is a fraction or a number that is too large for a column of whole numbers, as in `qty gt 1.5`, and a number that is too large for a `decimal` column, as in `rate lt 1000` for a `decimal(5,2)`. On PostgreSQL it is the first of the two. On SQL Server, and on PostgreSQL through MikroORM, this is new: 2.x compared the number as it is, so `qty gt 1.5` returned its rows. With the type `'number'` it does so again. On PostgreSQL through Knex and Kysely it was an error before, and a type does not change that.
-
-- **A test that compares the built condition** fails where it expects a number.
-- **Code that reads the built condition** and expects a number in it.
+- **A number that does not fit its column** is an error of the database, so a 500, with every operator. On SQL Server that is a fraction or a number that is too large for a column of whole numbers, as in `qty gt 1.5`, and a number that is too large for a `decimal` column, as in `rate lt 1000` for a `decimal(5,2)`. On PostgreSQL it is the first of the two. On SQL Server, and on PostgreSQL through MikroORM, this is new: 2.x compared the number as it is, so `qty gt 1.5` returned its rows. With the type `'number'` it does so again. On PostgreSQL through Knex and Kysely, and for a `bigint` column through MikroORM, it was an error before, and `'number'` does not change that. `'integer'` and `'bigint'` refuse such a number, so the client gets a 400 on every database. Do not give `'integer'` to a `bigint` column: it refuses every id above 2147483647.
+- **A test that compares the built condition** fails where it expects a number. `'number'` and `'integer'` bring the number back. With `'bigint'` the condition holds a text, so expect `'15'` in the test.
+- **Code that reads the built condition** and expects a number in it. With `'bigint'` it must read a text.
 - **A service that turns the values of a filter into numbers itself, before `deserialize()`.** They become text again. Name these fields in `types`, and your own conversion can go.
 - **A text column that holds the words `true` and `false`,** on every database. In 2.x a client's `true` found these rows on PostgreSQL and SQL Server through Knex and Kysely. Now it is compared with `'1'` and finds none, and `neq true` returns them all, without an error. Give the field the type `'text'`.
 - **Money and other fractions on SQL Server.** A column with a fixed number of decimal places rounds a text to that number. With two places, `price = 1.499` finds `1.50`.
+- **A moment, when the process does not run in UTC.** Its text can miss a row that your own code stored, as in 2.x. With the type `'date'` it becomes a `Date` in the condition, and finds the row. If the service stores through MikroORM 7 and searches the same table through Knex or Kysely, read [Give a value its type](client-filters.md#give-a-value-its-type) first: on PostgreSQL and MySQL the type can then lose rows. On SQL Server through Knex and Kysely, leave the field without a type when the client sends single milliseconds: both libraries [round a `Date`](library-workarounds.md#a-date-goes-to-sql-server-in-steps-of-1300-of-a-second) there, and the text is exact, as in 2.x.
+
+For a column of days, name `'date'` only when the client sends days such as `2026-03-01`. A date picker can send a moment, the midnight of its user. On SQL Server through Knex and Kysely, `eq` then finds nothing, and `gte` loses the day that the user picked.
+
+A type can also refuse a value that 2.x passed on:
+
+- **The type `'bigint'` refuses a JSON number beyond 2^53,** such as `9007199254740993` without quotes. JavaScript has rounded it before the library sees it. The client must send such an id as text.
+- **The type `'date'` takes a day, `2026-03-01`, or a moment with its time zone, `2026-03-01T10:30:00Z`.** It refuses a time without a zone, as in `2026-03-01T10:30:00`, and other forms, such as `2026-03-01 10:30:00`, `03/01/2026` and `March 1, 2026`, with a `ConditionInputError`, although the database may read them. It refuses a year before 1753 and a moment in a list of `in` too. Look at what your clients send before you name this type. Without it, the text goes to the database as in 2.x. [Give a value its type](client-filters.md#give-a-value-its-type) says what the type does with a day and with a moment.
+
+One value is refused with and without a type:
+
+- **A text with the character NUL,** which JSON writes as `\u0000`. In 2.x PostgreSQL answered it with an error, and the other databases searched for it.
 
 One place has no cure in `types`:
 
@@ -220,7 +231,7 @@ const builder = stored ? ConditionBuilder.from(stored) : ConditionBuilder.create
 **Kendo filters.** Four things changed:
 
 - A filter that has `field` or `operator` and also `logic` or `filters` throws. In 2.x a filter with both was read as a group, its test was dropped, and with an empty `filters` every row came back. With only one of the two it was read as a test.
-- A filter with more than 2000 values throws, unless you set `maxValues`. 2.x had no limit. [Limit the size of a filter](client-filters.md#limit-the-size-of-a-filter) says how to set it for the service and for one route.
+- A filter with more than 2000 values throws, unless you set `maxValues`. 2.x had no limit. The case that a service meets is a long list of ids in one `in`, for example when a user selects every row of a large grid: each id counts. [Limit the size of a filter](client-filters.md#limit-the-size-of-a-filter) says how to set it for the service and for one route.
 - A filter that is `null`, also inside `filters`, throws an error of the library.
 - A test with `logic: null` and `filters: null` beside its field is accepted. In 2.x it threw.
 

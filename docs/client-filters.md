@@ -131,13 +131,15 @@ The reason is how a database compares a column of text with a number. SQL Server
 import { type FieldTypes } from '@cleverjs/condition-builder'
 
 const PRODUCT_FIELDS = ['title', 'price', 'paid', 'createdAt', { EntryId: 'id' }]
-const PRODUCT_TYPES: FieldTypes = { id: 'number', price: 'number', paid: 'boolean', createdAt: 'date' }
+const PRODUCT_TYPES: FieldTypes = { id: 'integer', price: 'number', paid: 'boolean', createdAt: 'date' }
 
 const condition = kendo.deserialize(filter, { fields: PRODUCT_FIELDS, types: PRODUCT_TYPES }).build()
 // EntryId eq 15     gives { field: 'id', op: '$eq', value: 15 }
 // EntryId eq '15'   gives the same: the text is read as a number
+// EntryId eq 1.5    throws a ConditionInputError, because the column holds whole numbers
 // title eq 15       gives { field: 'title', op: '$eq', value: '15' }, because title has no type
 // price gt 'abc'    throws a ConditionInputError
+// createdAt gte '2026-03-01T10:30:00Z'   gives a Date
 ```
 
 - **The key is the name that the condition gets:** `id`, and not `EntryId`. A type describes the column, and several names of a client can lead to one field.
@@ -149,41 +151,74 @@ const condition = kendo.deserialize(filter, { fields: PRODUCT_FIELDS, types: PRO
 | none | text, a number, a flag | text. `true` gives `'1'`, `false` gives `'0'` |
 | `'text'` | the same | text. `true` gives `'true'`, `false` gives `'false'` |
 | `'number'` | a number, or a text that is a plain decimal number, such as `'15'` or `'-1.5'` | a number |
+| `'integer'` | a whole number from -2147483648 to 2147483647, or a plain text with one, such as `'15'` | a number |
+| `'bigint'` | a whole number from -9223372036854775808 to 9223372036854775807, or a plain text with one. Beyond 2^53 only the text | a text with its digits, such as `'15'` |
 | `'boolean'` | `true`, `false`, `'true'`, `'false'` | a boolean |
-| `'date'` | a text `YYYY-MM-DD`, alone or with a time and an optional zone, for a day that exists | the same text |
+| `'date'` | a day, such as `2026-03-01` | the same text |
+| `'date'` | a moment with its time zone, such as `2026-03-01T10:30:00Z` | a `Date` |
 
 - **Another value throws a `ConditionInputError`.** The client gets a 400 in place of an error of the database. The message names the field as the client sent it, the operator and what is wanted.
-- **`'number'` is for values that JavaScript holds exactly.** A text with a whole number beyond 2^53 is refused. A text with more than about 15 digits, such as `'1.123456789012345678'`, is rounded, and nothing reports it. Leave a field with such values without a type: as text they stay exact. This is about the digits of a value, not about what the column could hold. A price with two decimal places is no such value.
-- **`'date'` only checks.** It makes no `Date` object, because not every kind of date column reads a `Date` in the same way when the process runs outside UTC. The database reads the text. The check wants a `T` between the day and the time, and it takes `2026-03-01T10:30:00.000Z`, which is what `JSON.stringify()` makes of a `Date`. It lets three forms through that a database can refuse or misread. SQL Server refuses a time without seconds, and its `datetime` columns refuse an offset such as `+02:00` and more than three digits of a second. A column without a time zone, such as `timestamp` on PostgreSQL or `datetime2` on SQL Server, ignores an offset. So let the client send UTC with a `Z`.
+- **`'number'` is for values that JavaScript holds exactly.** A text with a whole number beyond 2^53 is refused. A text with more than about 15 digits, such as `'1.123456789012345678'`, is rounded, and nothing reports it. Leave a field with such fractions without a type: as text they stay exact. This is about the digits of a value, not about what the column could hold. A price with two decimal places is no such value.
+- **`'integer'` is for a column `integer` or `int`,** which holds 32 bits on PostgreSQL, SQL Server and MySQL. A fraction or a larger number is refused, so it is a 400 and never an error of the database. The price is a filter such as `qty gt 1.5`: with `'number'` it finds its rows on SQL Server and through MikroORM, and with `'integer'` it is refused. You choose. SQLite keeps larger numbers in such a column: use `'bigint'` there.
+- **`'bigint'` is for a column `bigint`.** The condition gets the digits as text, also for a small number, because JavaScript holds a whole number exactly only up to 2^53. Every database compares the text with the column as a number. A client must send a larger id as text too: `JSON.parse()` turns the number `9007199254740993` into `9007199254740992`, which can be the id of another row. So a number beyond 2^53 is refused, and the message asks for text. `'integer'` is the wrong type here, because it refuses every id above 2147483647.
+- **A primary key gets the type of its column:** `'integer'` for `int`, and `'bigint'` for `bigint`. Do not give `'bigint'` to every key to be safe: on an `int` column, an id above 2147483647 is then an error of the database on PostgreSQL and SQL Server. An `int unsigned` of MySQL holds more than `'integer'` takes, so it gets `'bigint'`.
+- **A `smallint` or a `tinyint` takes `'integer'` too.** The type does not know the smaller range. On PostgreSQL through Knex and Kysely, a number such as 40000 stays an error of the database for a `smallint`.
 - **There is no type for other kinds of columns,** such as an id that is a GUID. Such a field is text. A value that does not fit the column stays an error of the database, so check its form before `deserialize()` where a 400 matters.
+- **A text with the character NUL is refused,** with every operator, with the type `'text'` and without a type. JSON writes it as `\u0000`. PostgreSQL takes no such text, and the rule is the same for every database.
 - **A list of `in` takes text and numbers only.** A flag in it is refused, with a type and without one.
-- **A field with the type `'number'`, `'boolean'` or `'date'` refuses the text operators:** `contains`, `startswith`, `endswith`, their negations, `isempty`, `isnotempty`, `isnullorempty` and `isnotnullorempty`.
+- **A field with the type `'number'`, `'integer'`, `'bigint'`, `'boolean'` or `'date'` refuses the text operators:** `contains`, `startswith`, `endswith`, their negations, `isempty`, `isnotempty`, `isnullorempty` and `isnotnullorempty`.
 - **`null` with `eq` and `neq`, `isnull` and `isnotnull` work for every type.** `in` reads each value of its list by the type of the field.
 
-**When you need a type.** A whole number that fits its column, and a flag for a flag column, work on all four databases without one. A date works on PostgreSQL, SQL Server and MySQL. SQLite has no type for dates: there the text is compared with what the column holds, so both must have the same form.
+**What `'date'` does.** It treats a day and a moment differently, and it refuses what is neither:
 
-**On SQL Server, name the type `'number'` for each numeric column that a user can filter by.** Without it, a number that does not fit the column is an error of the database there, with every operator, also where 2.x returned the right rows. That is the first row of the table:
+- **A moment becomes a `Date`.** It is a day, a `T`, a time and a time zone: `Z`, or an offset such as `+02:00`. `2026-03-01T10:30:00.000Z`, which `JSON.stringify()` makes of a `Date`, is one. Your code stores a moment as a `Date` too, and a query library writes both by the same clock. So the time zone of the process makes no difference: the filter finds the rows that the library stored. The text does not always do that: see the table below. A `Date` holds milliseconds, so further digits are cut. SQL Server has a limit of its own: see the paragraph below this list.
+- **A day stays text.** As a `Date` it would be midnight in UTC. In a process outside UTC, a library can write that as another day or with a time, and the filter misses its row. Store the day as text too: a process west of UTC can write a `Date` there as the day before.
+- **For a column of days, name `'date'` only when the client sends days.** A date picker can send the midnight of its user as a moment, such as `2026-03-01T05:00:00.000Z` for 1 March in New York. On SQL Server through Knex and Kysely, `eq` with this moment finds nothing in a column of days, and `gte` loses the day that the user picked. On the other databases, the result can depend on the time zone of the process.
+- **A time without a time zone is refused,** as in `2026-03-01T10:30:00`. Nobody knows which moment it means. If your columns hold the time of a wall clock on purpose, leave the field without a type. Its text then goes to the database as it is.
+- **A day that does not exist is refused,** and so is a year before 1753 or after 9999. The driver of SQL Server takes no `Date` outside these years. In a process outside UTC, the hours at the two ends can still be an error of the database, because the clock of the process shows another year there. That matters if you store `9999-12-31T23:59:59Z` for "no end" and a client filters by it.
+- **A list of `in` takes days only.** [A condition holds no `Date` in a list](condition-format.md#values-a-condition-cannot-hold).
+
+**On SQL Server through Knex and Kysely, a `Date` is not exact.** Both send it in steps of 1/300 of a second. In a `datetime2` or `datetimeoffset` column, `eq` with `12:00:00.123` then finds nothing, and `lte` with `23:59:59.999` also returns the first moment of the next day. Whole seconds are exact, so a range from `gte` one midnight to `lt` the next is right. You have two choices for a field with a time:
+
+- **Leave it without a type.** The text is exact in a column with three digits of a second, such as `datetime2(3)`. The database reads it, so the client must send UTC with seconds and a `Z`, as `JSON.stringify()` writes a `Date`. SQL Server refuses a time without seconds, and a `datetime2` column ignores an offset. This choice needs the default settings of the driver: with `useUTC: false` only a `Date` finds the rows. In a `datetime2` without a number, which keeps seven digits, a `Date` that Knex or Kysely stored is itself rounded, and `eq` can miss it with both choices.
+- **Name `'date'` and accept the 3 milliseconds.** That is right when the client sends whole seconds.
+
+A column of the type `datetime` has the same steps itself, so `eq` with `12:00:00.123` finds its row there. But `lte` with `23:59:59.999` also returns the first moment of the next day, through every library, with the type and without it. Use `lt` with the next midnight.
+
+Through MikroORM a `Date` is exact in a `datetime2` or `datetimeoffset` column, and a day has no such limit in any library. A `Date` in your own code is rounded in the same way. [Library workarounds](library-workarounds.md#a-date-goes-to-sql-server-in-steps-of-1300-of-a-second) says why, and names a setting of Knex that makes it exact.
+
+Two more things to know about the `Date` in the condition. If you store the condition as JSON, it comes back as text: [What JSON does to the values](condition-format.md#what-json-does-to-the-values). And rows that the database wrote itself can still be missed. A `timestamp` column on PostgreSQL, or a `datetime` column on MySQL, keeps no time zone, only the time that a clock showed. A default such as `now()` stores the clock of the database there. A process in another time zone reads and searches these rows by its own clock. When the process and the database both run in UTC, this difference is gone. But such a default can also store more digits than the milliseconds that a client sees, so `eq` with the shown value does not find the row. Use a range.
+
+**When one library stores the rows and another one searches them,** both must write a `Date` by the same clock. MikroORM 7 writes UTC. Knex and Kysely write the clock of the process on PostgreSQL and MySQL. An example is a service that stores through MikroORM 7 and exports through Kysely. In a process outside UTC, a `Date` through Kysely misses these rows in a `timestamp` column of PostgreSQL, and in every column for a moment on MySQL. Run the process in UTC, or use `timestamptz` on PostgreSQL: then there is no difference. Or leave the field without a type and let the client send UTC with a `Z`: the text finds the rows of MikroORM 7.
+
+**When you need a type.** A whole number that fits its column, and a flag for a flag column, work on all four databases without one. So does a day on PostgreSQL, SQL Server and MySQL. SQLite has no type for dates: there the text is compared with what the column holds, so both must have the same form.
+
+**On SQL Server, name the type of each numeric column that a user can filter by:** `'integer'` for `int`, `'bigint'` for `bigint`, and `'number'` for a column with decimal places. Without a type, a number that does not fit the column is an error of the database there, with every operator, also where 2.x returned the right rows. That is the first row of the table. **On PostgreSQL, name `'integer'` and `'bigint'` in the same way:** the second row says why.
 
 | Database | What happens without a type | With the type |
 |---|---|---|
-| SQL Server | A number that does not fit the column is a 500: a fraction or a number that is too large for a column of whole numbers (`qty gt 1.5`), a number with more digits before the point than a `decimal` column has (`rate lt 1000` for a `decimal(5,2)`), a negative number for a `tinyint` | `'number'`: the number is compared as it is. `qty gt 1.5` returns its rows, and `qty eq 1.5` finds none |
-| PostgreSQL | A fraction, or a number that is too large, for a column of whole numbers is a 500 | `'number'` cures it through MikroORM, as on SQL Server. Through Knex and Kysely the type changes nothing here: their driver sends every value as text, so the error stays, as it was in 2.x |
+| SQL Server | A number that does not fit the column is a 500: a fraction or a number that is too large for a column of whole numbers (`qty gt 1.5`), a number with more digits before the point than a `decimal` column has (`rate lt 1000` for a `decimal(5,2)`), a negative number for a `tinyint` | `'number'`: the number is compared as it is. `qty gt 1.5` returns its rows, and `qty eq 1.5` finds none. A `bigint` column through MikroORM is the exception: there the error stays. `'integer'` and `'bigint'`: such a number is a 400 |
+| PostgreSQL | A fraction, or a number that is too large, for a column of whole numbers is a 500 | `'integer'` and `'bigint'`: such a number is a 400. `'number'` helps only for an `integer` column through MikroORM, where the number is compared as it is. Through Knex and Kysely it changes nothing: their driver sends every value as text, so the error stays, as it was in 2.x |
+| PostgreSQL, MySQL | In a process outside UTC, the text of a moment can miss the row that the library itself stored. It happens in a column without a time zone, such as `timestamp` on PostgreSQL, and in every column for a moment on MySQL | `'date'`: the moment becomes a `Date`, which finds the row |
+| SQL Server | Some forms of the text of a moment are a 500, such as a time without seconds. Through MikroORM 6 with its default settings, the text can miss a row as in the line above | `'date'`: the moment becomes a `Date`. Through MikroORM it finds the row. Through Knex and Kysely it is not exact, as described above |
 | SQL Server | A column with a fixed number of decimal places rounds the text to that number. With two places, `price = 1.499` finds `1.50`, and `price > 1.499` misses it. A `money` column rounds to four places | `'number'`: the number is compared as it is |
 | every database | A text column holds the words `true` and `false`. The client's `true` is compared with `'1'`, so `flag eq true` misses these rows, and `flag neq true` returns them, without an error | `'text'`: the client's `true` is compared with the word |
 | MySQL, SQLite | A flag that the client sends as the text `'true'` finds the wrong rows on MySQL and none on SQLite | `'boolean'`: `'true'` is read as `true` |
 | SQLite | The result of an expression in the query, such as `count(*)`, has no type of its own. The text is compared as text, and a number filter finds the wrong rows without an error | `'number'`: the number is compared as a number |
-| every database | The condition holds `'15'` where code of yours expects `15`: a test that compares the condition, or an [adapter of your own](custom-adapters.md) that compares values in memory | The condition holds the number |
+| every database | The condition holds `'15'` where code of yours expects `15`: a test that compares the condition, or an [adapter of your own](custom-adapters.md) that compares values in memory | `'number'` and `'integer'`: the condition holds the number. With `'bigint'` it still holds text, so expect `'15'` |
 
-Two notes on the table. A type also turns a wrong value into a 400: without one, `EntryId eq 'abc'` is an error of the database on PostgreSQL and SQL Server. And on SQL Server through Knex and Kysely, a number that no `bigint` holds, such as `1e20`, stays an error of the driver with the type too, as in 2.x.
+Two notes on the table. A type also turns a wrong value into a 400: without one, `EntryId eq 'abc'` is an error of the database on PostgreSQL and SQL Server. And on SQL Server through Knex and Kysely, a number that no `bigint` holds, such as `1e20`, stays an error of the driver with the type `'number'` too, as in 2.x. With `'integer'` and `'bigint'` it is a 400.
 
 One difference has no cure in `types`: **a column of text that holds numbers.** A number of the client is compared with it as text. `code gt 5` does not find `'10'`, and `code eq 1.5` does not find `'1.50'`. In 2.x, SQL Server and MySQL compared such a column as numbers. Do not give it the type `'number'`: that is the mistake of the next list. Keep numbers in a column of numbers, or compare them in your own code.
 
 **When to leave a field without a type.** For some columns the text is the better value:
 
-- **A number with more than about 15 digits,** and an id beyond 2^53. `'number'` would round the first and refuses the second.
+- **A fraction with more than about 15 digits.** `'number'` would round it. A whole number of that size has the type `'bigint'`, which keeps every digit.
+- **A field with a time on SQL Server, through Knex and Kysely,** when the client sends single milliseconds: see the paragraph above.
 - **A `real` column.** As text, `0.1` finds its row on PostgreSQL and on SQL Server through every adapter. As a number it finds none on SQL Server through Knex and Kysely, and none on PostgreSQL through MikroORM. That was so in 2.x too.
 - **A `money` column on PostgreSQL.** It rounds to two places with a type and without one, and through MikroORM `'number'` is an error of the database there.
 - **A flag column on SQLite through Kysely.** Its driver takes no boolean, so with `'boolean'` every filter on the field is an error. Without a type `true` becomes `'1'`, which finds the rows.
+- **A date column on SQLite.** Through Kysely, the driver takes no `Date`, so with `'date'` every filter by a moment is an error. Knex sends a `Date` as a number of milliseconds. That finds the rows that Knex stored from a `Date`, and it gives wrong rows without an error where the column holds text.
 
 **A mistake in `types` is a mistake in your code.** It throws a plain `Error` on every call of `deserialize()`, also for a filter that does not use the field:
 
@@ -193,7 +228,7 @@ One difference has no cure in `types`: **a column of text that holds numbers.** 
 The library cannot notice two mistakes:
 
 - **A key that is misspelt, when `fields` holds `'*'`.** Every name can come then, so an unknown key is accepted. The field stays text, which is safe. Only the client's name of a renamed field is still reported.
-- **`'number'` or `'boolean'` for a column that holds text.** The adapter does not see your columns. For this one field, a client's number or flag then reaches the column with that type, and the risk that the text rule closes is open again. Name these two types only for a column that has them. Your users notice this mistake before you do: every search for a word in that column answers 400.
+- **`'number'`, `'integer'` or `'boolean'` for a column that holds text.** The adapter does not see your columns. For this one field, a client's number or flag then reaches the column with that type, and the risk that the text rule closes is open again. Name these three types only for a column that has them. Your users notice this mistake before you do: every search for a word in that column answers 400.
 
 **What stays open.** The rule covers what `deserialize()` reads. Two ways lead around it:
 
@@ -266,7 +301,7 @@ Only the reading of the request stands in the `try`. `serialize()` throws a `Con
 |---|---|
 | has a field that is not in the list, or a field name that no condition may hold | `ConditionInputError` |
 | has an operator that does not exist, or a value that the operator does not take | `ConditionInputError` |
-| has a value that does not fit the type of its field, or a text operator for a typed field | `ConditionInputError` |
+| has a value that does not fit the type of its field, a text with the character NUL, or a text operator for a typed field | `ConditionInputError` |
 | is not an object, or its groups are built wrongly | `ConditionInputError` |
 | is larger than `maxDepth` or `maxValues` allow | `ConditionInputError` |
 | is fine, but `fields` or `types` is missing or wrong, `fieldMapping` is passed, or a limit is not a number in its range | `Error` |

@@ -171,6 +171,7 @@ A condition selects the same rows through every adapter on every database, with 
 - **An escaped pattern through MikroORM** is not read alike everywhere: see [Text search through MikroORM](#text-search-through-mikroorm).
 - **A value whose type does not fit the column,** such as text for a column of numbers, is left to the database. PostgreSQL and SQL Server answer with an error. MySQL reads text that is no number as 0. The empty text is read as 0 by SQL Server and by MySQL, so `$eq ''` selects the rows with 0 there. A pattern for a column of numbers is an error on PostgreSQL only. A number for a column of text is the case to avoid: SQL Server then converts the column, row by row. The builder takes a value with the type that your code gives it, so give it the type of the column. For a filter of a client, the Kendo adapter decides the type: [Give a value its type](client-filters.md#give-a-value-its-type).
 - **A boolean or a `Date` through Kysely on SQLite** fails in the driver: see [Kysely](#kysely).
+- **A `Date` with single milliseconds through Knex and Kysely on SQL Server** [is rounded](library-workarounds.md#a-date-goes-to-sql-server-in-steps-of-1300-of-a-second). Use whole seconds, as in `>=` one midnight and `<` the next.
 
 ## Text search
 
