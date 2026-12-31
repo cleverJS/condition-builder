@@ -12,10 +12,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **Clean:** `pnpm clean`
 - **Run all tests:** `pnpm tests`
 - **Run a single test:** `pnpm vitest run tests/condition-builder.test.ts`
+- **Live databases:** `pnpm db:up` (PostgreSQL, MySQL, MSSQL in Docker, see `docker-compose.test.yml`), then `pnpm tests:dialects`; `pnpm db:down` to stop. CI runs `tests:dialects` with the same databases as services.
 - **Test coverage:** `pnpm test-coverage`
 - **Lint:** `npx eslint src` (must stay at 0 errors)
 
-Tests use Vitest with `globals: true` (no imports needed for `describe`/`it`/`expect`). All tests run against better-sqlite3 in memory — no external services needed. `tests/adapter-parity.test.ts` executes the same conditions through Knex and Kysely against identical live datasets and asserts identical row sets; extend it whenever adapter semantics change.
+Tests use Vitest with `globals: true` (no imports needed for `describe`/`it`/`expect`). By default all tests run against SQLite (better-sqlite3) — no external services needed; the PostgreSQL, MySQL and MSSQL suites are skipped unless their URLs are set. `tests/adapter-parity.test.ts` is one table of conditions: each runs through Knex and Kysely on every database, and through MikroORM on PostgreSQL and MSSQL. The selected rows are compared with a reference model written from the README (`tests/support/condition-model.ts`). `tests/condition-input.test.ts` holds what the library accepts and refuses. A new operator, value type or Kendo operator needs a row in the parity table. An operator also needs one in both operator tables of `tests/condition-input.test.ts`, and a Kendo operator one in `tests/kendo-filter-adapter.test.ts`. A test turns red when an operator of `KNOWN_OPERATORS` or `EKendoOperator` is missing from one of these tables. A test with "known defect" in its name expects today's wrong result and turns red when the defect is fixed.
 
 ## Architecture
 
@@ -35,7 +36,8 @@ Tests use Vitest with `globals: true` (no imports needed for `describe`/`it`/`ex
 
 - `condition-validation.ts` — `validateCondition`/`validateConditionItem` (used by `from()`/constructor/`addCondition`), `pruneEmptyGroups` (used by `build()` and every serializer), `normalizeOperator`, operator category sets (`PATTERN_OPS`, `NULL_OPS`, …).
 - `field-mapping.ts` — `mapFieldName` uses `Object.hasOwn`; never resolve field names through the prototype chain (field names can be attacker-controlled via deserializers).
-- `escape-like.ts` — `escapeLikeValue` backslash-escapes `%`, `_`, `\`; serializers must emit a matching `ESCAPE` clause.
+- `escape-like.ts` — `escapeLikeValue` backslash-escapes `%`, `_`, `\` and `[` (a character class on SQL Server); serializers must emit a matching `ESCAPE` clause. MikroORM cannot, so its adapter relies on the default escape character `\` of PostgreSQL and MySQL. For `dialect: 'mssql'` it rewrites the escapes with `toMssqlLikePattern` (`\_` → `[_]`). Do not replace that with MikroORM's `raw('? escape ?')`: SQL Server gets raw parameters as `varchar`, and characters outside the database's code page arrive as `?` or a similar letter. The same happens to a property with a custom MikroORM `Type` and to a `varchar` column with its own collation, so the rewritten pattern is literal only for strings that MikroORM sends as `nvarchar` (its default). `toMssqlLikePattern` throws for an escape inside a character class (`[\_x]`), because the class would change its meaning; on SQL Server an unclosed `[` is also a class, up to the end of the pattern. Without an escape character a pattern selects the wrong rows: `$like` can match values that contain a backslash, and a negated pattern matches almost every row that is not NULL. So the MikroORM adapter throws for a backslash in any pattern with `'sqlite'`, and in a negated pattern without a dialect. `$like` without a dialect keeps its old output.
+- `dialect.ts` — the dialect names (`SqlDialect`) and `checkDialect`, used by the Kysely and MikroORM adapters.
 
 ### Adapters (`src/adapters/`)
 
@@ -50,6 +52,8 @@ Adapters convert between `Condition` objects and external formats:
 Adapters implement `IConditionSerializer` or `IConditionDeserializer`. Knex, Kysely and MikroORM are optional peer dependencies: use type-only imports, and probe availability at module load (`require.resolve` in try/catch for Knex, a lazy `require('kysely')` in try/catch for Kysely's `sql` helper) — never add a static value import of a peer dependency.
 
 Cross-adapter semantic contract (enforced by `tests/adapter-parity.test.ts`): empty groups are a no-op at any nesting level; `$eq null` → `IS NULL`, `$ne null` → `IS NOT NULL`; empty `$in []` matches nothing, empty `$notin []` matches everything; pattern operators emit `LIKE ? ESCAPE ?` in Knex/Kysely.
+
+`$ilike`/`$notilike` are `ILIKE` on PostgreSQL and `LIKE` elsewhere. Knex detects the database; Kysely and MikroORM use `options.dialect` and keep `ILIKE` when it is not given. An unknown dialect name always throws in Kysely and MikroORM; Knex does not read the option. The live tests are the pattern rows of `tests/adapter-parity.test.ts`.
 
 ### Field mapping
 

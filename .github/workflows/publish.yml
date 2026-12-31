@@ -21,6 +21,35 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    # Live databases for the tests (same images as docker-compose.test.yml)
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: cb
+          POSTGRES_PASSWORD: cb
+          POSTGRES_DB: cb
+        ports: ['55432:5432']
+        options: >-
+          --health-cmd "pg_isready -U cb -d cb" --health-interval 2s --health-timeout 3s --health-retries 30
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: cb
+          MYSQL_DATABASE: cb
+        ports: ['53306:3306']
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -pcb --silent" --health-interval 2s --health-timeout 3s --health-retries 60
+      mssql:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: 'Y'
+          MSSQL_SA_PASSWORD: 'Cb_Str0ng!Pass'
+          MSSQL_PID: Developer
+        ports: ['51433:1433']
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P 'Cb_Str0ng!Pass' -Q 'SELECT 1' -b -o /dev/null"
+          --health-interval 3s --health-timeout 5s --health-retries 60
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -46,8 +75,8 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Typecheck
         run: pnpm exec tsc --noEmit -p tsconfig.build.json
-      - name: Run tests
-        run: pnpm run tests
+      - name: Run tests (including the live PostgreSQL, MySQL and MSSQL suites)
+        run: pnpm run tests:dialects
       - name: Build package
         run: pnpm run build
       - name: Upload build artifacts

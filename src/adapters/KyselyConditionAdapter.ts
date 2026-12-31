@@ -1,7 +1,7 @@
 import type { Expression, ExpressionBuilder, sql as kyselySql, SqlBool } from 'kysely'
 
 import { Condition, ConditionGroup, ConditionItem } from '../builder'
-import { isConditionGroup, mapFieldName, PATTERN_OPS, pruneEmptyGroups } from '../utils'
+import { checkDialect, isConditionGroup, mapFieldName, PATTERN_OPS, pruneEmptyGroups, SqlDialect } from '../utils'
 
 import { IConditionSerializer, ISerializationOptions } from './interfaces/IConditionAdapter'
 
@@ -58,6 +58,8 @@ export class KyselyConditionAdapter implements IConditionSerializer<KyselyCondit
   }
 
   public serialize(condition: Condition, options?: ISerializationOptions): KyselyConditionApplier {
+    // Fail at serialize() rather than when the applier runs: an unknown dialect is a setup error
+    checkDialect(options?.dialect)
     return (<QB>(qb: QB): QB => {
       // Empty groups are a no-op by contract; prune them so a nested empty $or
       // cannot collapse the whole query to `1 = 0`
@@ -109,7 +111,7 @@ export class KyselyConditionAdapter implements IConditionSerializer<KyselyCondit
     }
 
     if (PATTERN_OPS.has(op)) {
-      return this.#buildPattern(field, op, value as string)
+      return this.#buildPattern(field, op, value as string, options?.dialect)
     }
 
     const binaryOp = KYSELY_BINARY_OPS[op]
@@ -124,16 +126,18 @@ export class KyselyConditionAdapter implements IConditionSerializer<KyselyCondit
    * Pattern operators carry an explicit `ESCAPE ?` clause so that
    * backslash-escaped wildcards (see escapeLikeValue) behave identically on
    * every dialect — SQLite and MSSQL have no default escape character.
-   * ILIKE is passed through as-is and requires a PostgreSQL-family dialect,
-   * matching Kysely's own `ilike` binary operator.
+   * ILIKE is written for 'postgres' and when no dialect is given; the other
+   * dialects have no ILIKE, so LIKE is used and case-insensitivity relies on
+   * the column collation (same as the Knex adapter).
    * Caveat: MySQL's server-side prepared statements reject a placeholder in
    * ESCAPE (error 1210); Kysely's default MysqlDialect uses the text protocol
    * and is unaffected.
    */
-  #buildPattern(field: string, op: string, value: string): KyselyBoolExpression {
+  #buildPattern(field: string, op: string, value: string, dialect?: SqlDialect): KyselyBoolExpression {
     const negated = op === '$notlike' || op === '$notilike'
     const insensitive = op === '$ilike' || op === '$notilike'
-    const operator = sql.raw(`${negated ? 'not ' : ''}${insensitive ? 'ilike' : 'like'}`)
+    const likeOp = insensitive && (dialect === undefined || dialect === 'postgres') ? 'ilike' : 'like'
+    const operator = sql.raw(`${negated ? 'not ' : ''}${likeOp}`)
     return sql<SqlBool>`${sql.ref(field)} ${operator} ${value} escape ${'\\'}`
   }
 

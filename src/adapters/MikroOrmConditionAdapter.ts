@@ -1,7 +1,18 @@
 import { FilterQuery } from '@mikro-orm/core'
 
 import { Condition, ConditionGroup, ConditionItem } from '../builder'
-import { isConditionGroup, mapFieldName, pruneEmptyGroups } from '../utils'
+import {
+  BETWEEN_OPS,
+  checkDialect,
+  isConditionGroup,
+  KNOWN_OPERATORS,
+  mapFieldName,
+  NULL_OPS,
+  PATTERN_OPS,
+  pruneEmptyGroups,
+  SqlDialect,
+  toMssqlLikePattern,
+} from '../utils'
 
 import { IConditionSerializer, ISerializationOptions } from './interfaces/IConditionAdapter'
 
@@ -22,22 +33,42 @@ const MIKRO_STANDARD_OPS: Record<string, string> = {
   $in: '$in',
   $nin: '$nin',
   $notin: '$nin',
-  $like: '$like',
-  $ilike: '$ilike',
 }
 
-function negatedPattern(field: string, op: string, likeOp: '$like' | '$ilike', pattern: unknown): Record<string, unknown> {
-  if (typeof pattern !== 'string') {
+function requireValue(field: string, op: string, value: unknown): void {
+  if (!KNOWN_OPERATORS.has(op) || NULL_OPS.has(op)) {
+    return
+  }
+  const values: unknown[] = Array.isArray(value) ? value : [value]
+  if (values.includes(undefined)) {
+    throw new Error(`field '${field}': operator ${op} needs a value, got undefined`)
+  }
+  if (BETWEEN_OPS.has(op) && !(Array.isArray(value) && value.length >= 2)) {
+    throw new Error(`field '${field}': operator ${op} needs an array of two values`)
+  }
+}
+
+function requireSafePattern(field: string, op: string, value: unknown, dialect?: SqlDialect): void {
+  const negated = op === '$notlike' || op === '$notilike'
+  if (negated && typeof value !== 'string') {
     throw new Error(`field '${field}': operator ${op} needs a string pattern`)
   }
-  if (likeOp === '$like' && /[\\[]/.test(pattern)) {
+  if (!PATTERN_OPS.has(op) || typeof value !== 'string' || !value.includes('\\')) {
+    return
+  }
+  if (dialect === 'sqlite') {
     throw new Error(
-      `field '${field}': operator ${op} does not support '\\' or '[' in the pattern: ` +
-        'MikroORM sends no ESCAPE clause, databases read these characters differently, and the filter could match almost every row. ' +
-        "Use the Knex or Kysely adapter for this condition, and write a literal '[' as '\\['."
+      `field '${field}': operator ${op}: SQLite does not read '\\' in the pattern as an escape character through MikroORM, ` +
+        'and the filter would select the wrong rows. Use the Knex or Kysely adapter for this condition.'
     )
   }
-  return { $not: { [field]: { [likeOp]: pattern } } }
+  if (negated && dialect === undefined) {
+    throw new Error(
+      `field '${field}': operator ${op}: the database may not read '\\' in the pattern as an escape character, ` +
+        'and the negated filter would then match every row that is not NULL. ' +
+        "Pass options.dialect ('postgres', 'mysql' or 'mssql'; SQLite is not supported)."
+    )
+  }
 }
 
 /**
@@ -58,6 +89,7 @@ export class MikroOrmConditionAdapter implements IConditionSerializer<FilterQuer
    */
   // eslint-disable-next-line sonarjs/function-return-type -- FilterQuery<T> is itself a union type in MikroORM
   public serialize<T>(condition: Condition, options?: ISerializationOptions): FilterQuery<T> {
+    checkDialect(options?.dialect)
     // Empty groups are a no-op by contract; prune them at any nesting level
     const pruned = pruneEmptyGroups(condition)
     let result = {} as FilterQuery<T>
@@ -88,39 +120,50 @@ export class MikroOrmConditionAdapter implements IConditionSerializer<FilterQuer
 
   #convertItem(item: ConditionItem, options?: ISerializationOptions): Record<string, unknown> {
     const field = mapFieldName(item.field, options)
+    const at = (expr: unknown): Record<string, unknown> => ({ [field]: expr })
     const { op } = item
     const value: unknown = 'value' in item ? item.value : undefined
+    requireValue(item.field, op, value)
+    requireSafePattern(item.field, op, value, options?.dialect)
 
     const mikroOp = MIKRO_STANDARD_OPS[op]
     if (mikroOp) {
-      return { [field]: { [mikroOp]: value } }
+      return at({ [mikroOp]: value })
     }
 
-    return this.#convertSpecialItem(field, op, value)
+    if (PATTERN_OPS.has(op)) {
+      return this.#convertPattern(at, op, value, options?.dialect)
+    }
+
+    return this.#convertSpecialItem(at, op, value)
   }
 
-  #convertSpecialItem(field: string, op: string, value: unknown): Record<string, unknown> {
+  #convertPattern(at: (expr: unknown) => Record<string, unknown>, op: string, value: unknown, dialect?: SqlDialect): Record<string, unknown> {
+    const insensitive = op === '$ilike' || op === '$notilike'
+    const likeOp = insensitive && (dialect === undefined || dialect === 'postgres') ? '$ilike' : '$like'
+    const pattern = dialect === 'mssql' && typeof value === 'string' ? toMssqlLikePattern(value) : value
+    const filter = at({ [likeOp]: pattern })
+    // MikroORM rejects $not inside a property filter ("The operator "not" is not permitted"),
+    // so the negation wraps the whole filter instead
+    return op === '$notlike' || op === '$notilike' ? { $not: filter } : filter
+  }
+
+  #convertSpecialItem(at: (expr: unknown) => Record<string, unknown>, op: string, value: unknown): Record<string, unknown> {
     switch (op) {
       case '$eq':
-        return { [field]: value }
-      case '$notlike':
-        return negatedPattern(field, op, '$like', value)
-      case '$notilike':
-        return negatedPattern(field, op, '$ilike', value)
+        return at(value)
       case '$between': {
         const [min, max] = value as [unknown, unknown]
-        return { [field]: { $gte: min, $lte: max } }
+        return at({ $gte: min, $lte: max })
       }
       case '$notbetween': {
         const [min, max] = value as [unknown, unknown]
-        return {
-          $or: [{ [field]: { $lt: min } }, { [field]: { $gt: max } }],
-        }
+        return { $or: [at({ $lt: min }), at({ $gt: max })] }
       }
       case '$isnull':
-        return { [field]: null }
+        return at(null)
       case '$notnull':
-        return { [field]: { $ne: null } }
+        return at({ $ne: null })
       default:
         throw new Error(`Unsupported operator: ${op}`)
     }

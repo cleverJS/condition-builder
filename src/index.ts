@@ -29,6 +29,10 @@ export type { WhereDescriptor } from './builder/interfaces/descriptors'
 // Type system - value types
 export type { SimpleValue, SimpleValueArray, BetweenValue, ComparisonValue, Range } from './builder/interfaces/types'
 
+// Adapter options
+export type { SqlDialect } from './utils/dialect'
+export type { ISerializationOptions, IDeserializationOptions, FieldNameMapping } from './adapters'
+
 // Type system - operators
 export type {
   Operator,

@@ -1,7 +1,9 @@
 export { deepClone } from './deep-clone'
 export { isConditionGroup, isSimpleValue, isComparisonValue, isRangeValue } from './type-guards'
 export { mapFieldName } from './field-mapping'
-export { escapeLikeValue } from './escape-like'
+export { escapeLikeValue, toMssqlLikePattern } from './escape-like'
+export { checkDialect, SQL_DIALECTS } from './dialect'
+export type { SqlDialect } from './dialect'
 export {
   validateCondition,
   validateConditionItem,

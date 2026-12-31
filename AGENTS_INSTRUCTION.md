@@ -227,9 +227,25 @@ MikroORM operator mapping notes:
 - `$between` → `{ $gte: start, $lte: end }`
 - `$notbetween` → `{ $or: [{ $lt: start }, { $gt: end }] }`
 - `$notlike` → `{ $not: { field: { $like: value } } }`
-- `$notlike` throws for a pattern with a backslash (escaped text) or `[`: use the Knex or Kysely adapter, and write a literal `[` as `\[`
-- `$ilike` and `$notilike` need a database with `ILIKE` (PostgreSQL). The Kendo text operators give these two, so through this adapter they work only there
 - `$isnull` → `{ field: null }`
+- A value of `undefined` throws for every operator that needs a value. A range that is not an array of at least two values throws. A negated pattern that is not a string throws.
+
+The Knex and Kysely adapters also work inside MikroORM. MikroORM 6: apply `KnexConditionAdapter` to `em.createQueryBuilder(Entity).select('id').getKnexQuery()` and await that query itself. Do not pass it to `em.getConnection().execute(query)`, which sends the text as `varchar` on SQL Server. MikroORM 7 has no `getKnexQuery()`: apply `KyselyConditionAdapter`, with the `dialect` option, to a query from `em.getKysely()`. Both use column names, not property names.
+
+### The `dialect` option
+
+**On SQL Server, always pass `{ dialect: 'mssql' }` to the MikroORM and Kysely adapters.** They cannot detect the database. Knex can.
+
+```typescript
+const where = adapter.serialize<User>(condition, { dialect: 'mssql' })
+```
+
+- `$ilike` and `$notilike` become `LIKE` for `'mysql'`, `'sqlite'` and `'mssql'`. Without the option they stay `ILIKE`, and the query fails on SQL Server. Kendo text filters use these operators.
+- MikroORM with `'mssql'` rewrites the escapes made by `escapeLikeValue()` (`\_` → `[_]`). An escape inside a hand-written character class, such as `[\_x]`, throws. The result is literal for string properties that MikroORM sends as `nvarchar`, its default for strings. A property with a custom `Type`, or a `varchar` column with its own collation, is sent as `varchar`: a character that the database's code page does not have arrives as `?` or as a similar letter, and the filter can match too few or too many rows. Never use such a filter for an update or delete. A custom type can extend `UnicodeStringType` from `@mikro-orm/mssql` and return `super.convertToDatabaseValue(value)` to avoid it.
+- MikroORM without the option: `$like` with an escaped character selects the wrong rows on SQL Server and on SQLite, without an error. It misses the rows it should find, and it can match values that contain a backslash, also in an update or delete.
+- MikroORM with `'sqlite'` throws for every pattern operator with a backslash in the pattern. Use the Knex or Kysely adapter there.
+- MikroORM: `$notlike` and `$notilike` with a backslash in the pattern throw without the option, on every database. Kendo `doesnotcontain`, `doesnotstartwith` and `doesnotendwith` are such filters when the text has `%`, `_`, `\` or `[`.
+- An unknown dialect name, such as `'postgresql'`, always throws in the Kysely and MikroORM adapters. The Knex adapter does not read the option.
 
 ### Kendo Filter Adapter (Deserializer)
 
@@ -288,7 +304,7 @@ Kendo operator mapping:
 
 An operator that needs a value throws when the value is missing. Of these operators, only `eq` and `neq` accept `null`. Only `in` accepts an array, and none accepts a plain object.
 
-Pattern values are automatically escaped (`%`, `_`, `\` characters).
+Pattern values are automatically escaped (`%`, `_`, `\` and `[`). The escaping is literal only where the query has `ESCAPE '\'` (Knex and Kysely add it) or where `\` is the default escape character (PostgreSQL, MySQL). MikroORM adds no ESCAPE clause. On SQL Server, pass `dialect: 'mssql'` to the MikroORM adapter; "The `dialect` option" above says which properties are covered. With `dialect: 'sqlite'` the MikroORM adapter throws for escaped patterns.
 
 ## Field Mapping
 
@@ -493,4 +509,7 @@ import type { IConditionSerializer, IConditionDeserializer, IConditionAdapter, I
 
 // Descriptor type (for object notation)
 import type { WhereDescriptor } from '@cleverjs/condition-builder'
+
+// Serializer options
+import type { SqlDialect, ISerializationOptions } from '@cleverjs/condition-builder'
 ```

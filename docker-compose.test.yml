@@ -1,0 +1,54 @@
+# Databases for the live tests: every suite that uses tests/support/databases.ts.
+#
+#   pnpm db:up            # start and wait until healthy
+#   pnpm tests:dialects   # run the live tests against these containers
+#   pnpm db:down
+#
+# Ports are offset from the defaults so they do not collide with a local install.
+# The MSSQL image is amd64-only; on Apple Silicon it runs under Docker Desktop's emulation.
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: cb
+      POSTGRES_PASSWORD: cb
+      POSTGRES_DB: cb
+    ports:
+      - '127.0.0.1:55432:5432'
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U cb -d cb']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    tmpfs:
+      - /var/lib/postgresql/data
+
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: cb
+      MYSQL_DATABASE: cb
+    ports:
+      - '127.0.0.1:53306:3306'
+    healthcheck:
+      test: ['CMD-SHELL', 'mysqladmin ping -h 127.0.0.1 -uroot -pcb --silent']
+      interval: 2s
+      timeout: 3s
+      retries: 60
+    tmpfs:
+      - /var/lib/mysql
+
+  mssql:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    platform: linux/amd64
+    environment:
+      ACCEPT_EULA: 'Y'
+      MSSQL_SA_PASSWORD: 'Cb_Str0ng!Pass'
+      MSSQL_PID: Developer
+    ports:
+      - '127.0.0.1:51433:1433'
+    healthcheck:
+      test: ['CMD-SHELL', "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P 'Cb_Str0ng!Pass' -Q 'SELECT 1' -b -o /dev/null"]
+      interval: 3s
+      timeout: 5s
+      retries: 60

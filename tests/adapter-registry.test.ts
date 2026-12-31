@@ -59,26 +59,38 @@ describe('ConditionAdapterRegistry', () => {
   it('should throw error for unregistered serializer', () => {
     const registry = new ConditionAdapterRegistry()
 
-    expect(() => registry.getSerializer('nonexistent')).toThrow('Serializer \'nonexistent\' not registered')
+    expect(() => registry.getSerializer('nonexistent')).toThrow("Serializer 'nonexistent' not registered")
   })
 
   it('should throw error for unregistered deserializer', () => {
     const registry = new ConditionAdapterRegistry()
 
-    expect(() => registry.getDeserializer('nonexistent')).toThrow('Deserializer \'nonexistent\' not registered')
+    expect(() => registry.getDeserializer('nonexistent')).toThrow("Deserializer 'nonexistent' not registered")
   })
 
-  it('should unregister adapters', () => {
+  it.each([
+    ['unregister()', (registry: ConditionAdapterRegistry) => registry.unregister('json')],
+    ['clear()', (registry: ConditionAdapterRegistry) => registry.clear()],
+  ])('%s removes the serializer and the deserializer', (_name, remove) => {
+    const plugin = { type: 'json', serializer: { serialize: () => '' }, deserializer: { deserialize: () => new ConditionBuilder() } }
+    const registry = new ConditionAdapterRegistry([plugin])
+
+    remove(registry)
+
+    expect(registry.hasSerializer('json')).toBe(false)
+    expect(registry.hasDeserializer('json')).toBe(false)
+  })
+
+  it('a second register() for the same type replaces the first', () => {
+    const [first, second] = [{ serialize: () => 1 }, { serialize: () => 2 }]
+    const [firstReader, secondReader] = [{ deserialize: () => new ConditionBuilder() }, { deserialize: () => new ConditionBuilder() }]
     const registry = new ConditionAdapterRegistry()
-    const mockSerializer: IConditionSerializer<string> = {
-      serialize: (condition: Condition) => JSON.stringify(condition),
-    }
 
-    registry.register('temp', mockSerializer)
-    expect(registry.hasSerializer('temp')).toBe(true)
+    registry.register('json', first, firstReader)
+    registry.register('json', second, secondReader)
 
-    registry.unregister('temp')
-    expect(registry.hasSerializer('temp')).toBe(false)
+    expect(registry.getSerializer('json')).toBe(second)
+    expect(registry.getDeserializer('json')).toBe(secondReader)
   })
 
   it('should list registered types', () => {
@@ -96,24 +108,8 @@ describe('ConditionAdapterRegistry', () => {
     expect(types.length).toBe(2)
   })
 
-  it('should clear all registrations', () => {
-    const registry = new ConditionAdapterRegistry()
-    const mockSerializer: IConditionSerializer<string> = {
-      serialize: (condition: Condition) => JSON.stringify(condition),
-    }
-
-    registry.register('type1', mockSerializer)
-    registry.register('type2', mockSerializer)
-
-    registry.clear()
-
-    expect(registry.getRegisteredTypes().length).toBe(0)
-  })
-
   it('should have AdapterType constants', () => {
-    expect(AdapterType.KNEX).toBe('knex')
-    expect(AdapterType.MIKROORM).toBe('mikroorm')
-    expect(AdapterType.KENDO).toBe('kendo')
+    expect(AdapterType).toEqual({ KNEX: 'knex', KYSELY: 'kysely', MIKROORM: 'mikroorm', KENDO: 'kendo' })
   })
 
   describe('constructor with plugins', () => {

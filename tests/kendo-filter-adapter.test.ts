@@ -1,290 +1,65 @@
 import { describe, expect, it } from 'vitest'
 
-import { AdapterType, ConditionAdapterRegistry, KendoFilter, KendoFilterAdapter } from '../src/adapters'
+import { Condition } from '../src'
+import { AdapterType, ConditionAdapterRegistry, EKendoOperator, KendoFilter, KendoFilterAdapter, KendoOperator } from '../src/adapters'
 
 describe('KendoFilterAdapter', () => {
   const adapter = new KendoFilterAdapter()
 
-  describe('Simple filters', () => {
-    it('converts eq operator', () => {
-      const kendoFilter = {
-        field: 'name',
-        operator: 'eq' as const,
-        value: 'John',
+  describe('README, "Supported Kendo operators": the condition each one gives', () => {
+    const field = 'f'
+    const text = '50%_[a]\\'
+    const escaped = '50\\%\\_\\[a]\\\\'
+    const DOCUMENTED: Array<[KendoOperator, unknown, Condition]> = [
+      ['eq', 'x', { field, op: '$eq', value: 'x' }],
+      ['eq', null, { field, op: '$isnull' }],
+      ['neq', 'x', { field, op: '$ne', value: 'x' }],
+      ['neq', null, { field, op: '$notnull' }],
+      ['gt', 1, { field, op: '$gt', value: 1 }],
+      ['gte', 1, { field, op: '$gte', value: 1 }],
+      ['lt', 1, { field, op: '$lt', value: 1 }],
+      ['lte', 1, { field, op: '$lte', value: 1 }],
+      ['in', ['x', 1], { field, op: '$in', value: ['x', 1] }],
+      ['contains', text, { field, op: '$ilike', value: `%${escaped}%` }],
+      ['doesnotcontain', text, { field, op: '$notilike', value: `%${escaped}%` }],
+      ['startswith', text, { field, op: '$ilike', value: `${escaped}%` }],
+      ['endswith', text, { field, op: '$ilike', value: `%${escaped}` }],
+      ['doesnotstartwith', text, { field, op: '$notilike', value: `${escaped}%` }],
+      ['doesnotendwith', text, { field, op: '$notilike', value: `%${escaped}` }],
+      ['isnull', undefined, { field, op: '$isnull' }],
+      ['isnotnull', undefined, { field, op: '$notnull' }],
+      ['isempty', undefined, { field, op: '$eq', value: '' }],
+      ['isnotempty', undefined, { field, op: '$ne', value: '' }],
+      [
+        'isnullorempty',
+        undefined,
+        {
+          $or: [
+            { field, op: '$isnull' },
+            { field, op: '$eq', value: '' },
+          ],
+        },
+      ],
+      [
+        'isnotnullorempty',
+        undefined,
+        {
+          $and: [
+            { field, op: '$notnull' },
+            { field, op: '$ne', value: '' },
+          ],
+        },
+      ],
+    ]
+
+    it.each(DOCUMENTED)('%s %j, in any letter case', (operator, value, condition) => {
+      for (const written of [operator, operator.toUpperCase()]) {
+        expect(adapter.deserialize({ field, operator: written as KendoOperator, value }).build(), written).toEqual(condition)
       }
-
-      const result = adapter.deserialize(kendoFilter).build()
-
-      expect(result).toEqual({ field: 'name', op: '$eq', value: 'John' })
     })
 
-    it('converts neq operator', () => {
-      const kendoFilter = {
-        field: 'status',
-        operator: 'neq' as const,
-        value: 'inactive',
-      }
-
-      const result = adapter.deserialize(kendoFilter).build()
-
-      expect(result).toEqual({ field: 'status', op: '$ne', value: 'inactive' })
-    })
-
-    it('converts gt operator', () => {
-      const kendoFilter = {
-        field: 'age',
-        operator: 'gt' as const,
-        value: 25,
-      }
-
-      const result = adapter.deserialize(kendoFilter).build()
-
-      expect(result).toEqual({ field: 'age', op: '$gt', value: 25 })
-    })
-
-    it('converts gte operator', () => {
-      const kendoFilter = {
-        field: 'price',
-        operator: 'gte' as const,
-        value: 100,
-      }
-
-      const result = adapter.deserialize(kendoFilter).build()
-
-      expect(result).toEqual({ field: 'price', op: '$gte', value: 100 })
-    })
-
-    it('converts lt operator', () => {
-      const kendoFilter = {
-        field: 'score',
-        operator: 'lt' as const,
-        value: 50,
-      }
-
-      const result = adapter.deserialize(kendoFilter).build()
-
-      expect(result).toEqual({ field: 'score', op: '$lt', value: 50 })
-    })
-
-    it('converts lte operator', () => {
-      const kendoFilter = {
-        field: 'quantity',
-        operator: 'lte' as const,
-        value: 10,
-      }
-
-      const result = adapter.deserialize(kendoFilter).build()
-
-      expect(result).toEqual({ field: 'quantity', op: '$lte', value: 10 })
-    })
-
-    it('converts contains operator', () => {
-      const kendoFilter = {
-        field: 'description',
-        operator: 'contains' as const,
-        value: 'test',
-      }
-
-      const result = adapter.deserialize(kendoFilter).build()
-
-      expect(result).toEqual({ field: 'description', op: '$ilike', value: '%test%' })
-    })
-
-    it('converts doesnotcontain operator', () => {
-      const kendoFilter = {
-        field: 'text',
-        operator: 'doesnotcontain' as const,
-        value: 'spam',
-      }
-
-      const result = adapter.deserialize(kendoFilter).build()
-
-      expect(result).toEqual({ field: 'text', op: '$notilike', value: '%spam%' })
-    })
-
-    it('converts startswith operator', () => {
-      const kendoFilter = {
-        field: 'email',
-        operator: 'startswith' as const,
-        value: 'admin',
-      }
-
-      const result = adapter.deserialize(kendoFilter).build()
-
-      expect(result).toEqual({ field: 'email', op: '$ilike', value: 'admin%' })
-    })
-
-    it('converts endswith operator', () => {
-      const kendoFilter = {
-        field: 'email',
-        operator: 'endswith' as const,
-        value: '@example.com',
-      }
-
-      const result = adapter.deserialize(kendoFilter).build()
-
-      expect(result).toEqual({ field: 'email', op: '$ilike', value: '%@example.com' })
-    })
-
-    it('converts isnull operator', () => {
-      const kendoFilter = {
-        field: 'deletedAt',
-        operator: 'isnull' as const,
-        value: null,
-      }
-
-      const result = adapter.deserialize(kendoFilter).build()
-
-      expect(result).toEqual({ field: 'deletedAt', op: '$isnull' })
-    })
-
-    it('converts isnotnull operator', () => {
-      const kendoFilter = {
-        field: 'updatedAt',
-        operator: 'isnotnull' as const,
-        value: null,
-      }
-
-      const result = adapter.deserialize(kendoFilter).build()
-
-      expect(result).toEqual({ field: 'updatedAt', op: '$notnull' })
-    })
-
-    it('converts isempty operator', () => {
-      const kendoFilter = {
-        field: 'notes',
-        operator: 'isempty' as const,
-        value: '',
-      }
-
-      const result = adapter.deserialize(kendoFilter).build()
-
-      expect(result).toEqual({ field: 'notes', op: '$eq', value: '' })
-    })
-
-    it('converts isnotempty operator', () => {
-      const kendoFilter = {
-        field: 'comments',
-        operator: 'isnotempty' as const,
-        value: '',
-      }
-
-      const result = adapter.deserialize(kendoFilter).build()
-
-      expect(result).toEqual({ field: 'comments', op: '$ne', value: '' })
-    })
-
-    it('converts in operator', () => {
-      const kendoFilter = {
-        field: 'status',
-        operator: 'in' as const,
-        value: ['active', 'pending', 'approved'],
-      }
-
-      const result = adapter.deserialize(kendoFilter).build()
-
-      expect(result).toEqual({ field: 'status', op: '$in', value: ['active', 'pending', 'approved'] })
-    })
-
-    it('converts isnullorempty operator', () => {
-      const kendoFilter = {
-        field: 'optionalField',
-        operator: 'isnullorempty' as const,
-        value: null,
-      }
-
-      const result = adapter.deserialize(kendoFilter).build()
-
-      expect(result).toEqual({
-        $or: [
-          { field: 'optionalField', op: '$isnull' },
-          { field: 'optionalField', op: '$eq', value: '' },
-        ],
-      })
-    })
-
-    it('converts isnotnullorempty operator', () => {
-      const kendoFilter = {
-        field: 'requiredField',
-        operator: 'isnotnullorempty' as const,
-        value: null,
-      }
-
-      const result = adapter.deserialize(kendoFilter).build()
-
-      expect(result).toEqual({
-        $and: [
-          { field: 'requiredField', op: '$notnull' },
-          { field: 'requiredField', op: '$ne', value: '' },
-        ],
-      })
-    })
-
-    it('converts doesnotstartwith operator', () => {
-      const kendoFilter = {
-        field: 'email',
-        operator: 'doesnotstartwith' as const,
-        value: 'spam',
-      }
-
-      const result = adapter.deserialize(kendoFilter).build()
-
-      expect(result).toEqual({ field: 'email', op: '$notilike', value: 'spam%' })
-    })
-
-    it('converts doesnotendwith operator', () => {
-      const kendoFilter = {
-        field: 'filename',
-        operator: 'doesnotendwith' as const,
-        value: '.tmp',
-      }
-
-      const result = adapter.deserialize(kendoFilter).build()
-
-      expect(result).toEqual({ field: 'filename', op: '$notilike', value: '%.tmp' })
-    })
-  })
-
-  describe('Case-insensitive operator handling', () => {
-    it('handles uppercase operators', () => {
-      const kendoFilter = {
-        field: 'name',
-        operator: 'EQ' as any,
-        value: 'John',
-      }
-
-      const result = adapter.deserialize(kendoFilter).build()
-
-      expect(result).toEqual({ field: 'name', op: '$eq', value: 'John' })
-    })
-
-    it('handles mixed case operators', () => {
-      const kendoFilter = {
-        field: 'description',
-        operator: 'StartsWith' as any,
-        value: 'Test',
-      }
-
-      const result = adapter.deserialize(kendoFilter).build()
-
-      expect(result).toEqual({ field: 'description', op: '$ilike', value: 'Test%' })
-    })
-
-    it('handles uppercase composite operators', () => {
-      const kendoFilter = {
-        field: 'field',
-        operator: 'ISNULLOREMPTY' as any,
-        value: null,
-      }
-
-      const result = adapter.deserialize(kendoFilter).build()
-
-      expect(result).toEqual({
-        $or: [
-          { field: 'field', op: '$isnull' },
-          { field: 'field', op: '$eq', value: '' },
-        ],
-      })
+    it('has every operator', () => {
+      expect(new Set(DOCUMENTED.map(([operator]) => operator))).toEqual(new Set(Object.values(EKendoOperator)))
     })
   })
 
@@ -586,22 +361,6 @@ describe('KendoFilterAdapter', () => {
       })
     })
 
-    it('returns a ConditionBuilder instance', () => {
-      const kendoFilter = {
-        field: 'name',
-        operator: 'eq' as const,
-        value: 'John',
-      }
-
-      const builder = adapter.deserialize(kendoFilter)
-
-      // Verify it's a ConditionBuilder with the expected methods
-      expect(builder).toHaveProperty('where')
-      expect(builder).toHaveProperty('andGroup')
-      expect(builder).toHaveProperty('orGroup')
-      expect(builder).toHaveProperty('build')
-    })
-
     it('deserializes with field mapping via registry', () => {
       const kendoFilter = {
         logic: 'and',
@@ -616,57 +375,6 @@ describe('KendoFilterAdapter', () => {
       const condition = builder.build()
 
       expect(condition).toEqual({ field: 'applicable', op: '$eq', value: 0 })
-    })
-  })
-
-  describe('SQL wildcard escaping', () => {
-    it('escapes % in contains filter value', () => {
-      const kendoFilter = {
-        field: 'discount',
-        operator: 'contains' as const,
-        value: '50%',
-      }
-
-      const result = adapter.deserialize(kendoFilter).build()
-
-      expect(result).toEqual({ field: 'discount', op: '$ilike', value: '%50\\%%' })
-    })
-
-    it('escapes _ in startswith filter value', () => {
-      const kendoFilter = {
-        field: 'code',
-        operator: 'startswith' as const,
-        value: 'item_',
-      }
-
-      const result = adapter.deserialize(kendoFilter).build()
-
-      expect(result).toEqual({ field: 'code', op: '$ilike', value: 'item\\_%' })
-    })
-
-    it('escapes backslash in endswith filter value', () => {
-      const kendoFilter = {
-        field: 'path',
-        operator: 'endswith' as const,
-        value: 'C:\\',
-      }
-
-      const result = adapter.deserialize(kendoFilter).build()
-
-      // Input 'C:\' → escaped to 'C:\\' → wrapped as '%C:\\'
-      expect(result).toEqual({ field: 'path', op: '$ilike', value: '%C:\\\\' })
-    })
-
-    it('escapes wildcards in doesnotcontain filter', () => {
-      const kendoFilter = {
-        field: 'text',
-        operator: 'doesnotcontain' as const,
-        value: '100%_done',
-      }
-
-      const result = adapter.deserialize(kendoFilter).build()
-
-      expect(result).toEqual({ field: 'text', op: '$notilike', value: '%100\\%\\_done%' })
     })
   })
 })

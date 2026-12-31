@@ -344,8 +344,9 @@ Behavioral contract, identical across all adapters (covered by a cross-adapter p
 - **Empty groups are a no-op.** An `orGroup()` whose callback added nothing does not constrain the query at any nesting level; `.build()` prunes empty groups from the output.
 - **`$eq null` means `IS NULL`**, `$ne null` means `IS NOT NULL`.
 - **Empty `$in []` matches nothing; empty `$notin []` matches everything.** The fluent `.in([])` still throws (an empty literal array is almost always a bug in code), but deserialized input is serialized safely.
-- **Pattern escaping is dialect-independent** — Knex/Kysely emit `LIKE ? ESCAPE ?`. Note: the escape character is passed as a bound parameter; MySQL's *server-side* prepared statements reject a placeholder in ESCAPE (error 1210), but the default Knex/Kysely MySQL drivers use the text protocol and are unaffected.
-- **`$ilike`/`$notilike` require a dialect with native `ILIKE`** (PostgreSQL family) in Kysely; the Knex adapter falls back to `LIKE` on other dialects, where case-insensitivity depends on the column collation. This is the one operator pair that is not fully dialect-portable.
+- **Pattern escaping is dialect-independent in Knex and Kysely**, which emit `LIKE ? ESCAPE ?`. `escapeLikeValue()` escapes `%`, `_`, `\` and `[` (SQL Server reads `[...]` as a character class). MikroORM writes no ESCAPE clause, so there it depends on the database. PostgreSQL and MySQL use `\` as the default escape character. On SQL Server, pass `dialect: 'mssql'`, and read which properties are covered in [MikroORM Adapter](#mikroorm-adapter-serializer). With `dialect: 'sqlite'` the MikroORM adapter throws for a pattern with an escaped character. Oracle's documentation allows only `%`, `_` and the escape character itself after the escape character, so an escaped `[` is expected to fail there (Oracle is not tested). Note: the escape character is passed as a bound parameter; MySQL's *server-side* prepared statements reject a placeholder in ESCAPE (error 1210), but the default Knex/Kysely MySQL drivers use the text protocol and are unaffected.
+- **`$ilike`/`$notilike` use the native `ILIKE` on PostgreSQL and `LIKE` on the other databases**, where case-insensitivity depends on the column collation. Knex detects the database itself. The Kysely and MikroORM adapters need the `dialect` option for this: without it they write `ILIKE`, and the query fails on a database that has no `ILIKE`. This is the one operator pair that is not fully dialect-portable.
+- **On SQL Server, pass `dialect: 'mssql'` to the Kysely and MikroORM adapters.** Kendo text filters need it too, because they use `$ilike`. An unknown dialect name always throws in these two adapters. The Knex adapter does not read the option.
 - A group must contain exactly one of `$and`/`$or` — both at once is rejected.
 
 Passing a built `Condition` where a field descriptor is expected (e.g. `create(condition)` or `where(condition)`) throws with a hint to use `ConditionBuilder.from()` — previously this silently produced garbage conditions.
@@ -413,7 +414,7 @@ const users = await applyConditions(db.selectFrom('users').selectAll()).execute(
 **Operator mapping notes:**
 - `$between` is converted to `eb.and([col >= start, col <= end])` (works on all dialects).
 - `$notbetween` is converted to `eb.or([col < start, col > end])`.
-- `$ilike` is passed through as the `ilike` operator (Postgres). On other dialects, choose `$like` or implement a custom adapter.
+- `$ilike` is written as `ilike` without a `dialect` and with `dialect: 'postgres'`. With `'mysql'`, `'sqlite'` or `'mssql'` it is written as `like`: `adapter.serialize(condition, { dialect: 'mssql' })`. The same holds for `$notilike`.
 - `$isnull` / `$notnull` use `is null` / `is not null`.
 
 `kysely` is an optional peer dependency.
@@ -440,9 +441,40 @@ const users = await em.find(User, where)
 - `$between` is converted to `{ $gte: start, $lte: end }`
 - `$notbetween` is converted to `{ $or: [{ $lt: start }, { $gt: end }] }`
 - `$notlike` is converted to `{ $not: { field: { $like: value } } }`
-- `$notlike` throws for a pattern with a backslash or `[`, so also for escaped text. MikroORM sends no `ESCAPE` clause, databases read these characters differently, and the filter could match almost every row. Use the Knex or Kysely adapter for such a condition, and write a literal `[` as `\[`: SQL Server reads `[...]` as a character class, and `escapeLikeValue()` leaves `[` as it is
-- `$ilike` and `$notilike` need a database with `ILIKE` (PostgreSQL). The Kendo text operators give these two, so through this adapter they work only there
 - `$isnull` is converted to `{ field: null }`
+- An operator that needs a value throws when the value is `undefined`. MikroORM would read it as `IS NULL` and select other rows.
+- `$between` and `$notbetween` throw when the value is not an array of at least two values. `$notlike` and `$notilike` throw when the pattern is not a string.
+
+**Pass the database in `dialect`.** The adapter cannot see it. On SQL Server this option is required for text filters:
+
+```typescript
+const where = adapter.serialize<User>(condition, { dialect: 'mssql' }) // 'postgres' | 'mysql' | 'sqlite'
+```
+
+- With `'mssql'`, escaped characters in a pattern are written the way SQL Server reads them: `a\_b` becomes `a[_]b`. An escape inside a character class that you write yourself, such as `[\_x]`, throws. A `[` without a closing `]` also starts a class on SQL Server. Text escaped with `escapeLikeValue()` never starts a class, because every `[` in it is escaped.
+- With `'mssql'`, escaped patterns are literal for string properties that MikroORM sends as `nvarchar`. That is its default for strings. A property with a custom `Type`, or a `varchar` column with its own collation, is sent as `varchar`. There a character that the database's code page does not have arrives as `?` or as a similar letter, and a filter can match too few or too many rows. Do not use such a filter for an update or delete. A custom type can extend `UnicodeStringType` from `@mikro-orm/mssql` and return `super.convertToDatabaseValue(value)`; its values are then sent as `nvarchar`.
+- Without the option, `$like` with an escaped character selects the wrong rows on SQL Server, and there is no error. It misses the rows it should find, and it can match values that contain a backslash, also in an update or delete.
+- `$notlike` and `$notilike` with a backslash in the pattern throw without the option, on every database. The adapter cannot tell whether the database reads `\` as an escape character. If it does not, the filter would match every row that is not `NULL`, and a delete would remove them.
+- With any dialect except `'postgres'`, `$ilike` and `$notilike` become `$like`. Without the option they stay `$ilike`, and the query fails on SQL Server.
+- On SQLite, patterns with escaped characters are not supported through MikroORM. With `dialect: 'sqlite'` all four pattern operators throw for them. Without the option, `$like` selects the wrong rows, as on SQL Server. Use the Knex or Kysely adapter for such patterns, as shown below.
+
+**The Knex and Kysely adapters also work inside MikroORM.** They use column names, not MikroORM property names; `fieldMapping` translates them.
+
+On MikroORM 6, apply the Knex adapter to MikroORM's query builder and await the Knex query itself:
+
+```typescript
+const query = em.createQueryBuilder(User).select('id').getKnexQuery()
+const rows = await new KnexConditionAdapter().serialize(condition)(query)
+```
+
+Do not run it with `em.getConnection().execute(query)`. On SQL Server that call sends the text as `varchar`.
+
+MikroORM 7 has no `getKnexQuery()`. Use the Kysely adapter there:
+
+```typescript
+const apply = new KyselyConditionAdapter().serialize(condition, { dialect: 'mssql' })
+const rows = await apply(em.getKysely().selectFrom('users').select('id')).execute()
+```
 
 `@mikro-orm/core` is an optional peer dependency.
 
@@ -518,7 +550,7 @@ const condition = builder.build()
 
 An operator that needs a value throws when the value is missing. Of these operators, only `eq` and `neq` accept `null`. Only `in` accepts an array, and none accepts a plain object. An empty string is a value: `contains` with `''` matches every row that is not `NULL`.
 
-Pattern values are automatically escaped (`%`, `_`, `\` characters), and the Knex/Kysely adapters emit an explicit `ESCAPE` clause, so escaping behaves identically on every dialect (including SQLite and MSSQL, which have no default escape character). Negated pattern operators map to `$notilike` so an operator and its negation stay case-insensitive symmetrically. The `escapeLikeValue()` helper is exported for building your own patterns from user input.
+Pattern values are automatically escaped (`%`, `_`, `\` and `[`; SQL Server reads `[...]` as a character class), and the Knex/Kysely adapters emit an explicit `ESCAPE` clause, so escaping behaves identically on every dialect (including SQLite and MSSQL, which have no default escape character). On SQL Server, pass `dialect: 'mssql'` to the Kysely and MikroORM adapters; without it these text filters fail there. The MikroORM adapter needs `dialect` on every database for `doesnotcontain`, `doesnotstartwith` and `doesnotendwith`: without it they throw when the text has an escaped character. With `dialect: 'sqlite'` it throws for every text filter whose text has an escaped character. Negated pattern operators map to `$notilike` so an operator and its negation stay case-insensitive symmetrically. The `escapeLikeValue()` helper is exported for building your own patterns from user input.
 
 ### Adapter Registry
 
@@ -758,6 +790,9 @@ import type { Condition, ConditionGroup, ConditionItem } from '@cleverjs/conditi
 
 // Value types
 import type { SimpleValue, ComparisonValue, BetweenValue, Range } from '@cleverjs/condition-builder'
+
+// Serializer options
+import type { SqlDialect, ISerializationOptions } from '@cleverjs/condition-builder'
 
 // Operator types
 import type { Operator, BasicOperator, ComparisonOperator, PatternOperator } from '@cleverjs/condition-builder'
