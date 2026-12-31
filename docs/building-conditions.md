@@ -168,7 +168,7 @@ This selects the admins of two departments, and the managers from level 3.
 
 A `FieldBuilder` has one more method, `and()`. It returns the builder and adds nothing.
 
-**A pattern** is text in which `%` stands for any characters and `_` for one character. A backslash makes the next character literal, and a single backslash at the end means a backslash. To search for text that a user typed, escape it first. Otherwise a `%` in it matches everything:
+**A pattern** is text in which `%` stands for any characters and `_` for one character. A backslash makes the next character literal, and a single backslash at the end means a backslash. Write `\[` for a bracket: on SQL Server a `[` alone [starts a set of characters](adapters.md#what-differs-between-the-databases). To search for text that a user typed, escape it first. Otherwise a `%` in it matches everything:
 
 ```typescript
 import { ConditionBuilder, escapeLikeValue } from '@cleverjs/condition-builder'

@@ -134,6 +134,8 @@ import {
 
 type Triples = Array<[field: string, operator: string, value: unknown]>
 
+const WITHOUT_VALUE = /^\$?(isnull|notnull)$/i
+
 class TriplesAdapter implements IConditionDeserializer<Triples> {
   public deserialize(input: Triples, options: IDeserializationOptions): ConditionBuilder {
     if (!Array.isArray(input) || !input.every((triple) => Array.isArray(triple) && triple.length === 3)) {
@@ -142,7 +144,7 @@ class TriplesAdapter implements IConditionDeserializer<Triples> {
     const items = input.map(([field, operator, value]) => ({
       field: resolveField(field, options.fields),
       op: operator,
-      value: resolveValue(field, value, options),
+      ...(WITHOUT_VALUE.test(operator) ? {} : { value: resolveValue(field, value, options) }),
     }))
 
     return ConditionBuilder.from({ $and: items } as Condition)
@@ -167,7 +169,8 @@ The input of a deserializer comes from a client. [Filters from a client](client-
 - **Take every field name from `resolveField(name, options.fields)`.** It returns the name for the condition, and it throws a `ConditionInputError` for a name that the list does not allow. `fields` is a list of names, a `Set`, a map that also renames, or `'*'`: [Say which fields a client may use](client-filters.md#say-which-fields-a-client-may-use) has every form, and `resolveField()` reads them all. This is the whole check of the names: a name that you copy into the condition yourself gets around it. The interface makes `fields` required, so every caller must say which fields are allowed.
 - **Read every value with `resolveValue(name, value, options)`.** A client chooses the JSON type of its values, and a number for a column of text makes some databases convert the column: [Give a value its type](client-filters.md#give-a-value-its-type). The function gives a value the type that `options.types` names for its field. Where no type is named, it turns a number or a boolean into text. A value that you copy into the condition yourself keeps the type that the client chose, and your deserializer then ignores `types`, and nothing reports it. What to know about the function:
   - **The name is the one that the client sent,** the same that goes to `resolveField()`. The function finds the field of the condition, and its type, itself.
-  - **It reads a list value by value,** and it throws a `ConditionInputError` for what is no single value: an object, a list inside a list, `NaN`. It refuses a text with the character NUL too. `null` and `undefined` come back as they are, so an operator without a value needs no case of its own.
+  - **It reads a list value by value,** and it throws a `ConditionInputError` for what is no single value: an object, a list inside a list, `NaN`. It refuses a text with the character NUL too. `null` and `undefined` come back as they are.
+  - **For `isnull` and `notnull`, leave `value` out of the item,** as the example does. It takes every spelling that `from()` takes, such as `$isnull` and `ISNULL`. JSON has no `undefined`, so a client sends `["deletedAt", "isnull", null]`. `from()` refuses any value beside these two operators, also `null`, and the client would get a 400 for a right filter.
   - **With the type `'date'` it gives a `Date` for a moment,** such as `2026-03-01T10:30:00Z`, and the same text for a day. A range such as "between" takes such a `Date`. A list for "in" does not, and `from()` refuses it.
   - **With the type `'bigint'` it gives a text of digits,** also for the number `15`, and it refuses a number beyond 2^53: that one must come as text.
   - **It does not know the operator.** The Kendo adapter refuses a text operator such as "contains" for a field with the type `'number'`, `'integer'`, `'bigint'`, `'boolean'` or `'date'`, and a boolean for "greater than". If your format has such operators, these two rules are yours to keep.

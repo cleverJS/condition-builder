@@ -190,7 +190,22 @@ Through MikroORM a `Date` is exact in a `datetime2` or `datetimeoffset` column, 
 
 Two more things to know about the `Date` in the condition. If you store the condition as JSON, it comes back as text: [What JSON does to the values](condition-format.md#what-json-does-to-the-values). And rows that the database wrote itself can still be missed. A `timestamp` column on PostgreSQL, or a `datetime` column on MySQL, keeps no time zone, only the time that a clock showed. A default such as `now()` stores the clock of the database there. A process in another time zone reads and searches these rows by its own clock. When the process and the database both run in UTC, this difference is gone. But such a default can also store more digits than the milliseconds that a client sees, so `eq` with the shown value does not find the row. Use a range.
 
-**When one library stores the rows and another one searches them,** both must write a `Date` by the same clock. MikroORM 7 writes UTC. Knex and Kysely write the clock of the process on PostgreSQL and MySQL. An example is a service that stores through MikroORM 7 and searches the table with a Kysely query of its own. In a process outside UTC, a `Date` in that query misses these rows in a `timestamp` column of PostgreSQL, and in every column for a moment on MySQL. Run the process in UTC, or use `timestamptz` on PostgreSQL: then there is no difference. Or leave the field without a type and let the client send UTC with a `Z`: the text finds the rows of MikroORM 7.
+**When one library stores the rows and another one searches them,** both must write a `Date` by the same clock. An example is a service that stores through MikroORM and searches the table with a Kysely query of its own. In a process outside UTC, a `Date` in that query can miss the rows, and nothing reports it. With the default settings, the libraries write a `Date` by these clocks:
+
+| Written through | `timestamp` on PostgreSQL | every column for a moment on MySQL | every column for a moment on SQL Server |
+|---|---|---|---|
+| Knex, Kysely | the process | the process | UTC |
+| MikroORM 6 | UTC | the process | the process |
+| MikroORM 7 | UTC | UTC | UTC |
+
+Rows are found when both libraries have the same word in the column. A Knex query that MikroORM 6 makes, and a Kysely query that MikroORM 7 makes, write as their MikroORM does on MySQL and SQL Server. On PostgreSQL they write the clock of the process, so there they miss the rows of their own MikroORM.
+
+What helps:
+
+- **Run the process in UTC.** Then every cell of the table means the same clock.
+- **On PostgreSQL, use `timestamptz`.** Such a column has no difference.
+- **On SQL Server with MikroORM 6, set `forceUtcTimezone: true`** in the options of MikroORM. It then writes UTC, as Knex and Kysely do. It also reads the column as UTC, so rows that it stored before come back with a shifted time until you convert them.
+- **Or leave the field without a type,** and let the client send UTC with a `Z`. The text finds rows that were stored in UTC, which the table shows. It does not find the rows of MikroORM 6 on MySQL and SQL Server.
 
 **When you need a type.** A whole number that fits its column, and a flag for a flag column, work on all four databases without one. So does a day on PostgreSQL, SQL Server and MySQL. SQLite has no type for dates: there the text is compared with what the column holds, so both must have the same form.
 
@@ -229,7 +244,7 @@ One difference has no cure in `types`: **a column of text that holds numbers.** 
 The library cannot notice two mistakes:
 
 - **A key that is misspelt, when `fields` holds `'*'`.** Every name can come then, so an unknown key is accepted. The field stays text, which is safe. Only the client's name of a renamed field is still reported.
-- **`'number'`, `'integer'` or `'boolean'` for a column that holds text.** The adapter does not see your columns. For this one field, a client's number or flag then reaches the column with that type, and the risk that the text rule closes is open again. Name these three types only for a column that has them. Your users notice this mistake before you do: every search for a word in that column answers 400.
+- **`'number'`, `'integer'`, `'boolean'` or `'date'` for a column that holds text.** The adapter does not see your columns. For this one field, a client's number, flag or moment then reaches the column with that type, and the risk that the text rule closes is open again. With `'date'` it is open on SQL Server through Knex and Kysely. Name these four types only for a column that has them. Your users notice this mistake before you do: every search for a word in that column answers 400.
 
 **What stays open.** The rule covers what `deserialize()` reads. Two ways lead around it:
 
@@ -313,7 +328,12 @@ Do not turn every error of this function into a 400. A forgotten list would then
 
 The same holds for the condition that the function adds itself. `.where('tenantId').eq(tenantId)` is a call in your code, and every such call of the builder throws a plain `Error`, for example when `tenantId` is `undefined` or `null`. A missing tenant is a bug of the service. As a 400 it would look like a mistake of the user, nobody would search for it, and its text would show the client a name of your own. So what reads data throws `ConditionInputError`, and what you write in code throws `Error`.
 
-One case is an `Error` although the text of the client causes it. The MikroORM adapter cannot write an escaped pattern for SQLite, so with `dialect: 'sqlite'` it throws for a text filter whose text holds `%`, `_`, `[` or a backslash. See [Text search through MikroORM](adapters.md#text-search-through-mikroorm).
+In two cases data causes a plain `Error`. Both come from `serialize()` of the MikroORM adapter, for a pattern that it cannot write:
+
+- **With `dialect: 'sqlite'`,** for a text filter whose text holds `%`, `_`, `[` or a backslash.
+- **With `dialect: 'mssql'`,** for a pattern with an escape inside a set, such as `[\_x]`. A Kendo filter never gives one. A condition that you read with `from()` can hold one.
+
+See [Text search through MikroORM](adapters.md#text-search-through-mikroorm).
 
 > [!WARNING]
 > An error of the database does not come from this library. The query library throws it when the query runs. Write its full text to the log, and answer the client without it: the text can hold values of rows that the caller may not see.

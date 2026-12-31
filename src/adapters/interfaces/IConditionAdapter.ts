@@ -69,8 +69,9 @@ export interface IDeserializationOptions extends IDeserializationLimits {
    * Without a type they become text too, but `true` becomes `'1'` and `false` becomes `'0'`. The database converts the text
    * to the type of the column.
    *
-   * Never give `'number'`, `'integer'` or `'boolean'` to a column of text. That takes the protection away from this field:
-   * on some databases the query then fails because of rows that the caller may not see, and so tells the caller about them.
+   * Never give `'number'`, `'integer'`, `'boolean'` or `'date'` to a column of text. That takes the protection away from
+   * this field: on some databases the query then fails because of rows that the caller may not see, and so tells the
+   * caller about them.
    */
   types?: FieldTypes
 }
