@@ -26,13 +26,15 @@ export function completeLikePattern(pattern: string): string {
 
 /**
  * Never throws for the output of escapeLikeValue(): every `[` in it is escaped, so it has no character class.
- * Outside a class, a last `\` that escapes nothing stays: without an ESCAPE clause, SQL Server reads it as a backslash.
  * Inside a class, also one that is never closed, the function throws for every `\`.
+ *
+ * A literal backslash becomes `[\]`, never a bare `\`. MikroORM writes the pattern into the text of the query, and
+ * SQL Server drops a `\` there together with a line break after it: `%\<LF>%` would be `%%`, which matches every text.
  */
 export function toMssqlLikePattern(pattern: string): string {
-  return pattern.replace(/\\([\s\S])|\[(?:\\[\s\S]?|[^\]\\])*/g, (match, char?: string) => {
+  return completeLikePattern(pattern).replace(/\\([\s\S])|\[(?:\\[\s\S]?|[^\]\\])*/g, (match, char?: string) => {
     if (char !== undefined) {
-      return '%_['.includes(char) ? `[${char}]` : char
+      return '%_[\\'.includes(char) ? `[${char}]` : char
     }
     if (match.includes('\\')) {
       throw new Error("A backslash escape inside a character class '[...]' is not supported for SQL Server without an ESCAPE clause")

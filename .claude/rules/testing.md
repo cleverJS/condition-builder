@@ -65,6 +65,7 @@ The commands are in `CLAUDE.md`, and how the test databases start is in `docs/de
 - A test with "known defect" in its name expects today's wrong result. It fails when the defect is gone. Then remove
   the test and the entry in `docs/library-workarounds.md` together.
 - `tests/mikro-orm-varchar.test.ts` is of the same kind: it holds the wrong rows that SQL Server returns for text
-  sent as `varchar`. When it fails after a new MikroORM version, the entry of that page changes.
+  sent as `varchar`, and for a value with a backslash before a line break. When it fails after a new MikroORM version,
+  the entry of that page changes.
 - Tests that state a sentence of `docs/` keep the page in step: when such a test changes, change the sentence, and the
   other way round.

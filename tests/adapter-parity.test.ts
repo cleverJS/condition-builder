@@ -40,6 +40,8 @@ const PATTERNS: Array<[string, string]> = [
   ['escaped class', '%\\[^a-z]%'],
   ['escaped backslash', '%\\\\%'],
   ['escaped backslash at the end', '%\\\\'],
+  ['escaped backslash before LF', '%\\\\\n%'],
+  ['escaped backslash before CR LF', '%\\\\\r\n%'],
   ['unfinished escape at the end', '%\\'],
   ['unfinished escape after an escaped backslash', '%s\\\\\\'],
   ['escaped non-Latin', '%имя\\_%'],
@@ -106,7 +108,7 @@ const KENDO: KendoCase[] = [
   ['isnotempty', 'name', undefined, (cell) => cell !== null && cell !== ''],
   ['isnullorempty', 'name', undefined, (cell) => cell === null || cell === ''],
   ['isnotnullorempty', 'name', undefined, (cell) => cell !== null && cell !== ''],
-  ...['a_b', '100%', '[a]', '\\'].flatMap((value): KendoCase[] => {
+  ...['a_b', '100%', '[a]', '\\', '\\\n'].flatMap((value): KendoCase[] => {
     const typed = value.toUpperCase()
     return [
       ['contains', 'name', typed, text((cell) => cell.includes(value))],
@@ -337,8 +339,9 @@ function adaptersOn(dialect: SqlDialect, db: () => ILiveDatabase): IAdapter[] {
 
 const WRITES: Array<[string, Condition, number[]]> = [
   ['$like on escaped text', item('name', '$like', '%100\\%%'), [4]],
-  ['$notlike on escaped text', item('name', '$notlike', '%100\\%%'), [1, 2, 3, 5, 6, 7, 8, 9, 11, 12, 13, 14]],
-  ['$notlike on an unfinished escape', item('name', '$notlike', '%\\'), [1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13]],
+  ['$notlike on escaped text', item('name', '$notlike', '%100\\%%'), [1, 2, 3, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17]],
+  ['$notlike on an unfinished escape', item('name', '$notlike', '%\\'), [1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 15, 16, 17]],
+  ['$ilike on a backslash before a line break', item('name', '$ilike', '%\\\\\n%'), [15]],
   ['a top-level $or', { $or: [item('qty', '$isnull'), item('code', '$eq', 'bb')] }, [2, 5, 8]],
 ]
 

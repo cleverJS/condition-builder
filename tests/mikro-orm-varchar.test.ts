@@ -9,10 +9,11 @@ import { IMikroOrm, MIKRO_ORM, MikroVersion, openMikroOrm } from './support/mikr
 /**
  * docs/library-workarounds.md: on SQL Server the text of some properties is sent as `varchar`, and
  * characters that the database's code page does not have are lost. Every column here can hold them.
+ * A backslash before a line break is lost in every text, because the server reads the two as one continued line.
  */
 
 const TABLE = 'cb_mikro_varchar'
-const TEXTS: Record<number, string> = { 1: 'имя_a', 2: '???_a', 3: 'łan', 4: 'lan' }
+const TEXTS: Record<number, string> = { 1: 'имя_a', 2: '???_a', 3: 'łan', 4: 'lan', 5: 'dir\\\nnext', 6: 'dirnext' }
 
 const { create, skipReason } = DATABASES.find(({ dialect }) => dialect === 'mssql')!
 
@@ -84,6 +85,12 @@ describe.skipIf(skipReason !== null)('text that MikroORM sends to SQL Server', (
       it('$like with escaped text', async () => {
         expect(await find({ field, op: '$like', value: `${escapeLikeValue('имя_')}%` })).toEqual(cyrillic)
       })
+    })
+
+    it('a backslash before a line break is lost in a value (known defect: MikroORM does not escape it)', async () => {
+      expect(await find({ field: 'plain', op: '$eq', value: TEXTS[5] })).toEqual([TEXTS[6]])
+      await mikro.orm.em.fork().nativeUpdate(mikro.entity, { id: 6 }, { unicode: TEXTS[5] })
+      expect(await db.knex(TABLE).where({ id: 6 }).pluck('unicode')).toEqual([TEXTS[6]])
     })
   })
 })

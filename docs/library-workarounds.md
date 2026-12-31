@@ -22,6 +22,7 @@ The table has one row for each entry of this page: the package that behaves unex
 | Knex, MikroORM, MySQL drivers | [Names that a library reads in its own way](#names-that-a-library-reads-in-its-own-way) | a field that starts with `$`, contains `*` or `?`, or is `__proto__` is refused |
 | MikroORM | [A filter cannot carry an escape character](#a-filter-cannot-carry-an-escape-character) | `[_]` in patterns on SQL Server, an error on SQLite |
 | MikroORM | [Some text goes to SQL Server as `varchar`](#some-text-goes-to-sql-server-as-varchar) | wrong rows for text outside the code page. **Not cured** |
+| MikroORM | [A backslash before a line break is lost on SQL Server](#a-backslash-before-a-line-break-is-lost-on-sql-server) | `[\]` in patterns. A stored or compared text loses the two characters. **Not cured** for values |
 | MikroORM | [`$not` is refused inside a property](#not-is-refused-inside-a-property) | nothing |
 | MikroORM | [`getKysely()` throws before the first connection](#getkysely-throws-before-the-first-connection) | an error on MySQL and MariaDB. **Not cured** |
 | Knex | [The client can be a class](#the-client-can-be-a-class) | nothing |
@@ -43,11 +44,14 @@ A field name of a condition goes into the query as a name. Some software reads c
 - **MikroORM reads `$exists`, `$some`, `$none` and `$every` as its own operators** when they stand where a property name belongs. A filter on such a "field" is not applied, or the query fails.
 - **MikroORM 7 drops a filter on the field `__proto__` without a word.** MikroORM 6 fails for it with a `TypeError`.
 - **Some MySQL drivers fill a `?` also inside a quoted name.** They put the values into the text of the query themselves. A `?` in a column name then takes a value, and the database reads that value as SQL. The package `mysql` does this, and `mysql2` did it before 3.17. It reaches the Knex and Kysely adapters.
+- **Knex replaces a `?` inside a column name on PostgreSQL and SQL Server** with the name of a parameter. The query then asks for a column such as `a$1b`, and fails.
 
 Each of these names can come from a client, as the field of a filter.
 
 - **The library** refuses a field name that starts with `$`, contains `*` or `?`, or is `__proto__`, at every entrance: the builder, `from()`, `addCondition()`, `validateCondition()`, the Kendo adapter with both sides of its `fields`, `resolveField()`, and `serialize()` of all three adapters. The check is `validateFieldName()` in `src/utils/condition-validation.ts`.
 - **For a service:** a column with such a name cannot be named in a condition. Give the field another name there, and map it to the column with [`fieldMapping`](adapters.md#when-the-columns-have-other-names) of `serialize()`. The targets of that map are not checked, because only your code writes them.
+- **For a column with a `?` through Knex,** the target depends on the database. On PostgreSQL and SQL Server, put one backslash before the `?`. For the column `a?b`, that is `{ fieldMapping: { answer: 'a\\?b' } }` in TypeScript. On MySQL and SQLite, and through Kysely on every database, write the name as it is: `'a?b'`. The other form is an error of the database.
+- **Not covered: a column with a `?` through MikroORM 6.** Every filter on its property is an error of MikroORM, `Query has more placeholders than parameters`. MikroORM 7 finds the rows. With version 6, use the Knex adapter for such a column.
 - **Not covered: names that every JavaScript object has,** such as `constructor` and `toString`. A filter on such a field ends in an error of MikroORM 6 and 7. With `'*'` a client can send one. A list of fields refuses it, unless the list holds the name.
 - **Not covered: the package `mysql`.** The targets of `fieldMapping` are not checked. So with this driver, never map a field to a column whose name holds a `?`. Use `mysql2`, or rename the column. With `mysql2` in the version that this library demands, 3.26.7 or later, such a column is safe.
 - **It stays,** also if one of these packages changes. The rule is one for all adapters, so that a condition means the same everywhere. `tests/condition-input.test.ts` tests it at every entrance.
@@ -59,7 +63,7 @@ Each of these names can come from a client, as the field of a filter.
 MikroORM writes `LIKE` without an `ESCAPE` part, and a filter has no place for one. So a pattern with a backslash is read by the default rule of each database. PostgreSQL and MySQL take the backslash as the escape character. SQL Server and SQLite take it as an ordinary character, and an escaped pattern then selects the wrong rows. A search for `a_b` misses its row and can find text that holds a backslash. A negated search returns nearly every row.
 
 - **The library** decides by the `dialect` of the MikroORM adapter. For `'mssql'` it writes the escapes in the form that SQL Server reads without an escape character: `a\_b` becomes `a[_]b`. The function is `toMssqlLikePattern()` in `src/utils/escape-like.ts`. For `'sqlite'` it throws for every pattern with a backslash.
-- **For a service:** `[_]`, `[%]` and `[[]` in the patterns of logged queries on SQL Server. On SQLite, use the Knex or Kysely adapter for text search.
+- **For a service:** `[_]`, `[%]`, `[[]` and `[\]` in the patterns of logged queries on SQL Server. On SQLite, use the Knex or Kysely adapter for text search.
 - **Not covered:** MySQL in the SQL mode `NO_BACKSLASH_ESCAPES`. MikroORM does not support it: [do not give MikroORM a connection with this mode](#the-mysql-mode-no_backslash_escapes-needs-a-driver-that-knows-it). On SQL Server, a pattern that you write yourself with an escape inside a set, such as `[\_x]`, throws, because the set would change its meaning.
 - **It can go** when a MikroORM filter can name the escape character, and the value still goes out as `nvarchar` on SQL Server (see the next entry). Then `toMssqlLikePattern()` and the refusal for SQLite go. The pattern rows of `tests/adapter-parity.test.ts` and `tests/like-escaping.test.ts` must pass.
 - **More:** [Text search through MikroORM](adapters.md#text-search-through-mikroorm)
@@ -72,6 +76,15 @@ MikroORM sends the value of a string property to SQL Server as `nvarchar`. It se
 - **The library does not cure the rest.** For a property with a custom type, let the type extend `UnicodeStringType` of `@mikro-orm/mssql` and return `super.convertToDatabaseValue(value)`. Do not run a query of the [Knex adapter inside MikroORM](adapters.md#the-knex-and-kysely-adapters-inside-mikroorm) with `em.getConnection().execute(query)`: await the query itself.
 - **For a service:** do not use a text filter on such a property for an update or a delete.
 - **It can go** when `tests/mikro-orm-varchar.test.ts` fails. It expects today's wrong rows for these properties.
+
+### A backslash before a line break is lost on SQL Server
+
+MikroORM writes a value into the text of the query. In a text of a query, SQL Server reads a backslash at the end of a line as [a sign that the text goes on in the next line](https://learn.microsoft.com/en-us/sql/t-sql/language-elements/sql-server-utilities-statements-backslash). It drops the backslash and the line break. Before a carriage return without a line feed, it drops only the backslash. MikroORM 6 and 7 do not escape the two, so `dir\`, a line break and `next` arrive as `dirnext`. Knex and Kysely send a value beside the query, and nothing is lost.
+
+- **The library** writes a backslash that a pattern looks for as `[\]`, so it never stands before the line break. The function is `toMssqlLikePattern()`. Otherwise `%\`, a line break and `%` would arrive as `%%`, which matches every text. An update or a delete with that filter would then change every row that the rest of the condition allows.
+- **The library does not cure a value.** `$eq`, `$in` and the other operators that compare a value look for the text without the two characters: `dirnext`. The adapter could write the value in a longer form that arrives right. But MikroORM stores the short text too, so the longer form would miss the rows that MikroORM wrote.
+- **For a service:** a text that MikroORM inserts or updates also loses the two characters, without an error. Markdown is such a text: a backslash at the end of a line is a line break there. Where that matters on SQL Server, write the text through Knex or Kysely.
+- **It can go** when the test with "known defect" in its name fails in `tests/mikro-orm-varchar.test.ts`. It expects today's loss.
 
 ### `$not` is refused inside a property
 
@@ -144,7 +157,7 @@ In a `LIKE` pattern of SQL Server, `[a-z]` is a set of characters. A search for 
 
 PostgreSQL and MySQL read a backslash in a pattern as the escape character. SQLite and SQL Server have none unless the query names one.
 
-- **The library** names it in every pattern of the Knex and Kysely adapters: `like ? escape ?`, with the backslash as a parameter. So an escaped pattern selects the same rows on all four databases.
+- **The library** names it in every pattern of the Knex and Kysely adapters: `like ? escape ?`, with the backslash as a parameter. So all four databases read the escapes of a pattern alike.
 - **It stays.**
 
 ### The MySQL mode `NO_BACKSLASH_ESCAPES` needs a driver that knows it

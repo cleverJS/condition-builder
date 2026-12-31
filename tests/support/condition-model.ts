@@ -31,6 +31,9 @@ export const ROWS: IRow[] = [
   { id: 12, name: 'x[^a-z]y', code: 'aa', qty: 3, active: true, created: day(12) },
   { id: 13, name: "it's ? :x $1", code: 'aa', qty: 4, active: true, created: day(13) },
   { id: 14, name: 'ends\\\\', code: 'cc', qty: 6, active: false, created: day(14) },
+  { id: 15, name: 'dir\\\nnext', code: 'dd', qty: 11, active: true, created: day(15) },
+  { id: 16, name: 'dir\\\r\nnext', code: 'dd', qty: 12, active: true, created: day(16) },
+  { id: 17, name: 'dirnext', code: 'dd', qty: 13, active: true, created: day(17) },
 ]
 
 /** The collation decides about letter case in LIKE, not the library: these are the defaults of the test servers. */

@@ -5,7 +5,7 @@ import { completeLikePattern, toMssqlLikePattern } from '../src/utils'
 
 import { forKnex, forKysely, forMikroOrm } from './support/adapters'
 
-const CHARS = ['a', '%', '_', '[', ']', '\\', '^', '-']
+const CHARS = ['a', '%', '_', '[', ']', '\\', '^', '-', '\n']
 const TEXTS = CHARS.flatMap((a) => CHARS.flatMap((b) => CHARS.flatMap((c) => CHARS.map((d) => a + b + c + d))))
 
 describe('a pattern whose last backslash escapes nothing', () => {
@@ -56,13 +56,14 @@ it.each([
   ['a\\_b', 'a[_]b'],
   ['100\\%', '100[%]'],
   ['\\[a-z]', '[[]a-z]'],
-  ['C:\\\\dir', 'C:\\dir'],
-  ['\\\\%', '\\%'],
-  ['\\\\\\%', '\\[%]'],
+  ['C:\\\\dir', 'C:[\\]dir'],
+  ['\\\\%', '[\\]%'],
+  ['\\\\\\%', '[\\][%]'],
   ['\\x', 'x'],
   ['%a_b[c-d]%', '%a_b[c-d]%'],
-  ['trailing\\', 'trailing\\'],
+  ['trailing\\', 'trailing[\\]'],
   ['line\\\nbreak', 'line\nbreak'],
+  ['line\\\\\nbreak', 'line[\\]\nbreak'],
   ['[a-z]\\_[^b]', '[a-z][_][^b]'],
   ['\\[a\\_]', '[[]a[_]]'],
   ['[]\\_', '[][_]'],
@@ -79,7 +80,7 @@ it.each(['[\\^b]%', '[\\_]%', '[\\]_]%', '%[\\%\\_]%', '[a]x[b\\_]', '[\\_', '[a
 )
 
 it('toMssqlLikePattern accepts every combination of special characters that escapeLikeValue wrote', () => {
-  const literal = (text: string): string => text.replace(/[%_[]/g, '[$&]')
+  const literal = (text: string): string => text.replace(/[%_[\\]/g, '[$&]')
   for (const text of TEXTS) {
     expect(toMssqlLikePattern(`%${escapeLikeValue(text)}%`)).toBe(`%${literal(text)}%`)
   }
