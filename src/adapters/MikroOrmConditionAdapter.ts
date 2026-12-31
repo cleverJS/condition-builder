@@ -3,13 +3,15 @@ import { FilterQuery } from '@mikro-orm/core'
 import { Condition, ConditionGroup, ConditionItem } from '../builder'
 import {
   BETWEEN_OPS,
-  checkDialect,
   isConditionGroup,
+  ISqlAdapterOptions,
   KNOWN_OPERATORS,
+  likeOperator,
   mapFieldName,
   NULL_OPS,
   PATTERN_OPS,
   pruneEmptyGroups,
+  requireDialect,
   SqlDialect,
   toMssqlLikePattern,
 } from '../utils'
@@ -48,40 +50,20 @@ function requireValue(field: string, op: string, value: unknown): void {
   }
 }
 
-function requireSafePattern(field: string, op: string, value: unknown, dialect?: SqlDialect): void {
-  const negated = op === '$notlike' || op === '$notilike'
-  if (negated && typeof value !== 'string') {
-    throw new Error(`field '${field}': operator ${op} needs a string pattern`)
-  }
-  if (!PATTERN_OPS.has(op) || typeof value !== 'string' || !value.includes('\\')) {
-    return
-  }
-  if (dialect === 'sqlite') {
-    throw new Error(
-      `field '${field}': operator ${op}: SQLite does not read '\\' in the pattern as an escape character through MikroORM, ` +
-        'and the filter would select the wrong rows. Use the Knex or Kysely adapter for this condition.'
-    )
-  }
-  if (negated && dialect === undefined) {
-    throw new Error(
-      `field '${field}': operator ${op}: the database may not read '\\' in the pattern as an escape character, ` +
-        'and the negated filter would then match every row that is not NULL. ' +
-        "Pass options.dialect ('postgres', 'mysql' or 'mssql'; SQLite is not supported)."
-    )
-  }
-}
-
 /**
  * Adapter to convert ConditionGroup or ConditionItem to MikroORM FilterQuery format
  */
 export class MikroOrmConditionAdapter implements IConditionSerializer<FilterQuery<unknown>> {
-  public constructor() {
+  readonly #dialect: SqlDialect
+
+  public constructor(options: ISqlAdapterOptions) {
     if (!mikroOrmAvailable) {
       throw new Error(
         'MikroOrmConditionAdapter requires the "@mikro-orm/core" package to be installed. ' +
           'Install it with: npm install @mikro-orm/core or pnpm add @mikro-orm/core'
       )
     }
+    this.#dialect = requireDialect('MikroOrmConditionAdapter', options)
   }
 
   /**
@@ -89,7 +71,6 @@ export class MikroOrmConditionAdapter implements IConditionSerializer<FilterQuer
    */
   // eslint-disable-next-line sonarjs/function-return-type -- FilterQuery<T> is itself a union type in MikroORM
   public serialize<T>(condition: Condition, options?: ISerializationOptions): FilterQuery<T> {
-    checkDialect(options?.dialect)
     // Empty groups are a no-op by contract; prune them at any nesting level
     const pruned = pruneEmptyGroups(condition)
     let result = {} as FilterQuery<T>
@@ -124,7 +105,6 @@ export class MikroOrmConditionAdapter implements IConditionSerializer<FilterQuer
     const { op } = item
     const value: unknown = 'value' in item ? item.value : undefined
     requireValue(item.field, op, value)
-    requireSafePattern(item.field, op, value, options?.dialect)
 
     const mikroOp = MIKRO_STANDARD_OPS[op]
     if (mikroOp) {
@@ -132,20 +112,28 @@ export class MikroOrmConditionAdapter implements IConditionSerializer<FilterQuer
     }
 
     if (PATTERN_OPS.has(op)) {
-      return this.#convertPattern(at, op, value, options?.dialect)
+      return this.#convertPattern(at, item.field, op, value)
     }
 
     return this.#convertSpecialItem(at, op, value)
   }
 
-  #convertPattern(at: (expr: unknown) => Record<string, unknown>, op: string, value: unknown, dialect?: SqlDialect): Record<string, unknown> {
-    const insensitive = op === '$ilike' || op === '$notilike'
-    const likeOp = insensitive && (dialect === undefined || dialect === 'postgres') ? '$ilike' : '$like'
-    const pattern = dialect === 'mssql' && typeof value === 'string' ? toMssqlLikePattern(value) : value
-    const filter = at({ [likeOp]: pattern })
+  #convertPattern(at: (expr: unknown) => Record<string, unknown>, field: string, op: string, value: unknown): Record<string, unknown> {
+    const { negated, like } = likeOperator(op, this.#dialect)
+    if (negated && typeof value !== 'string') {
+      throw new Error(`field '${field}': operator ${op} needs a string pattern`)
+    }
+    if (this.#dialect === 'sqlite' && typeof value === 'string' && value.includes('\\')) {
+      throw new Error(
+        `field '${field}': operator ${op}: SQLite does not read '\\' in the pattern as an escape character through MikroORM, ` +
+          'and the filter would select the wrong rows. Use the Knex or Kysely adapter for this condition.'
+      )
+    }
+    const pattern = this.#dialect === 'mssql' && typeof value === 'string' ? toMssqlLikePattern(value) : value
+    const filter = at({ [`$${like}`]: pattern })
     // MikroORM rejects $not inside a property filter ("The operator "not" is not permitted"),
     // so the negation wraps the whole filter instead
-    return op === '$notlike' || op === '$notilike' ? { $not: filter } : filter
+    return negated ? { $not: filter } : filter
   }
 
   #convertSpecialItem(at: (expr: unknown) => Record<string, unknown>, op: string, value: unknown): Record<string, unknown> {

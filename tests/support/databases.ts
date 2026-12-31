@@ -23,7 +23,6 @@ import { SqlDialect } from '../../src'
  */
 
 export interface ILiveDatabase {
-  label: string
   dialect: SqlDialect
   knex: Knex
   kysely: Kysely<any>
@@ -61,7 +60,6 @@ export const DATABASES: IDatabaseFactory[] = [
       const kn = knex({ client: 'better-sqlite3', connection: { filename }, useNullAsDefault: true })
       const ky = new Kysely<any>({ dialect: new SqliteDialect({ database: new Database(filename) }) })
       return {
-        label: 'SQLite',
         dialect: 'sqlite',
         knex: kn,
         kysely: ky,
@@ -82,7 +80,6 @@ export const DATABASES: IDatabaseFactory[] = [
       const kn = knex({ client: 'pg', connection: url, pool: { min: 0, max: 4 } })
       const ky = new Kysely<any>({ dialect: new PostgresDialect({ pool: new Pool({ connectionString: url, max: 4 }) }) })
       return {
-        label: 'PostgreSQL',
         dialect: 'postgres',
         knex: kn,
         kysely: ky,
@@ -102,7 +99,6 @@ export const DATABASES: IDatabaseFactory[] = [
       const kn = knex({ client: 'mysql2', connection: url, pool: { min: 0, max: 4 } })
       const ky = new Kysely<any>({ dialect: new MysqlDialect({ pool: createPool({ uri: url, connectionLimit: 4 }) }) })
       return {
-        label: 'MySQL',
         dialect: 'mysql',
         knex: kn,
         kysely: ky,
@@ -146,7 +142,6 @@ export const DATABASES: IDatabaseFactory[] = [
         }),
       })
       return {
-        label: 'MSSQL',
         dialect: 'mssql',
         knex: kn,
         kysely: ky,

@@ -1,4 +1,6 @@
 import { EntitySchema, MikroORM } from '@mikro-orm/core'
+import type { SqlEntityManager } from '@mikro-orm/postgresql'
+import type { Knex } from 'knex'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
 import {
@@ -166,7 +168,7 @@ interface IPosition {
   fieldMapping?: FieldNameMapping
   /** The query already has the condition `id <= upTo`. */
   upTo?: number
-  /** MikroORM filters by property names and has no `table.column`. */
+  /** MikroORM filters by property names, and its queries give the table an alias. */
   notInMikroOrm?: true
 }
 
@@ -224,15 +226,36 @@ interface IAdapterRun {
 
 const ids = (rows: Array<{ id: number }>): number[] => rows.map((row) => Number(row.id))
 
-function knexRun({ knex }: ILiveDatabase): IAdapterRun {
+interface IKnexQueries {
+  select(): Knex.QueryBuilder
+  update(qty: number): Knex.QueryBuilder
+  remove(): Knex.QueryBuilder
+}
+
+function knexRun(dialect: SqlDialect, queries: IKnexQueries): IAdapterRun {
   return {
     async find(condition, { fieldMapping, upTo } = {}) {
-      const query = knex(TABLE).select('id').orderBy('id')
+      const query = queries.select().orderBy('id')
       if (upTo !== undefined) void query.where('id', '<=', upTo)
-      return ids(await query.modify(forKnex(condition, fieldMapping)))
+      return ids(await query.modify(forKnex(dialect, condition, fieldMapping)))
     },
-    setQty: async (condition, qty) => knex(TABLE).modify(forKnex(condition)).update({ qty }),
-    remove: async (condition) => knex(TABLE).modify(forKnex(condition)).delete(),
+    setQty: async (condition, qty) => queries.update(qty).modify(forKnex(dialect, condition)),
+    remove: async (condition) => queries.remove().modify(forKnex(dialect, condition)),
+  }
+}
+
+const plainKnex = ({ knex }: ILiveDatabase): IKnexQueries => ({
+  select: () => knex(TABLE).select('id'),
+  update: (qty) => knex(TABLE).update({ qty }),
+  remove: () => knex(TABLE).delete(),
+})
+
+function mikroOrmKnex(orm: MikroORM): IKnexQueries {
+  const builder = () => (orm.em.fork() as unknown as SqlEntityManager).createQueryBuilder<IRow>('ParityRow')
+  return {
+    select: () => builder().select('id').getKnexQuery(),
+    update: (qty) => builder().update({ qty }).getKnexQuery(),
+    remove: () => builder().delete().getKnexQuery(),
   }
 }
 
@@ -320,13 +343,15 @@ for (const factory of DATABASES) {
     })
 
     const adapters: Array<[string, () => IAdapterRun]> = [
-      ['Knex', () => knexRun(db)],
+      ['Knex', () => knexRun(dialect, plainKnex(db))],
       ['Kysely', () => kyselyRun(db)],
     ]
-    if (MIKRO_DIALECTS.includes(dialect)) adapters.push(['MikroORM', () => mikroOrmRun(orm!, dialect)])
+    if (MIKRO_DIALECTS.includes(dialect)) {
+      adapters.push(['MikroORM', () => mikroOrmRun(orm!, dialect)], ['Knex on a MikroORM query', () => knexRun(dialect, mikroOrmKnex(orm!))])
+    }
 
     describe.each(adapters)('%s', (adapter, run) => {
-      const positions = POSITIONS.filter(({ notInMikroOrm }) => adapter !== 'MikroORM' || !notInMikroOrm)
+      const positions = POSITIONS.filter(({ notInMikroOrm }) => !adapter.includes('MikroORM') || !notInMikroOrm)
 
       for (const { name, build, matches, bindsBooleanOrDate } of CASES) {
         const refused = adapter === 'Kysely' && dialect === 'sqlite' && bindsBooleanOrDate

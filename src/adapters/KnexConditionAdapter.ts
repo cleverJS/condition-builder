@@ -1,7 +1,7 @@
 import type { Knex } from 'knex'
 
 import { Condition, ConditionGroup, ConditionItem } from '../builder'
-import { isConditionGroup, mapFieldName, PATTERN_OPS, pruneEmptyGroups } from '../utils'
+import { isConditionGroup, ISqlAdapterOptions, likeOperator, mapFieldName, PATTERN_OPS, pruneEmptyGroups, requireDialect, SqlDialect } from '../utils'
 
 import { IConditionSerializer, ISerializationOptions } from './interfaces/IConditionAdapter'
 
@@ -30,21 +30,31 @@ const KNEX_COMPARISON_OPS: Record<string, string> = {
   $lte: '<=',
 }
 
-// Dialects with a native case-insensitive ILIKE operator
-const POSTGRES_CLIENTS = new Set(['pg', 'pg-native', 'postgres', 'postgresql', 'cockroachdb', 'redshift'])
+// The values of `client.dialect`. Not `client.config.client`: that is a class in a Knex made by MikroORM
+const CLIENT_DIALECTS: ReadonlyMap<unknown, SqlDialect> = new Map<unknown, SqlDialect>([
+  ['postgresql', 'postgres'],
+  ['redshift', 'postgres'],
+  ['mysql', 'mysql'],
+  ['sqlite3', 'sqlite'],
+  ['mssql', 'mssql'],
+])
 
 /**
  * Adapter to convert ConditionGroup to Knex QueryBuilder conditions
  */
 export class KnexConditionAdapter implements IConditionSerializer<KnexConditionApplier> {
-  public constructor() {
+  readonly #dialect: SqlDialect
+
+  public constructor(options: ISqlAdapterOptions) {
     if (!knexAvailable) {
       throw new Error('KnexConditionAdapter requires the "knex" package to be installed. ' + 'Install it with: npm install knex or pnpm add knex')
     }
+    this.#dialect = requireDialect('KnexConditionAdapter', options)
   }
 
   public serialize(condition: Condition, options?: ISerializationOptions): KnexConditionApplier {
     return (qb: Knex.QueryBuilder) => {
+      this.#checkClient(qb)
       // Empty groups are a no-op by contract; prune them so they cannot
       // poison the query at any nesting level
       const pruned = pruneEmptyGroups(condition)
@@ -55,6 +65,13 @@ export class KnexConditionAdapter implements IConditionSerializer<KnexConditionA
         return this.#applyGroup(qb, pruned, options)
       }
       return this.#applyItem(qb, pruned, options)
+    }
+  }
+
+  #checkClient(qb: Knex.QueryBuilder): void {
+    const actual = CLIENT_DIALECTS.get((qb as { client?: { dialect?: unknown } }).client?.dialect)
+    if (actual && actual !== this.#dialect) {
+      throw new Error(`KnexConditionAdapter was created with dialect '${this.#dialect}', but the Knex client of the query is '${actual}'`)
     }
   }
 
@@ -159,18 +176,10 @@ export class KnexConditionAdapter implements IConditionSerializer<KnexConditionA
    * and are unaffected.
    */
   #applyPattern(qb: Knex.QueryBuilder, field: string, op: string, value: string, useOr: boolean): Knex.QueryBuilder {
-    const negated = op === '$notlike' || op === '$notilike'
-    const insensitive = op === '$ilike' || op === '$notilike'
-    const likeOp = insensitive && this.#isPostgres(qb) ? 'ilike' : 'like'
-    const sqlText = `?? ${negated ? 'not ' : ''}${likeOp} ? escape ?`
+    const { negated, like } = likeOperator(op, this.#dialect)
+    const sqlText = `?? ${negated ? 'not ' : ''}${like} ? escape ?`
     const bindings = [field, value, '\\']
     return useOr ? qb.orWhereRaw(sqlText, bindings) : qb.whereRaw(sqlText, bindings)
-  }
-
-  #isPostgres(qb: Knex.QueryBuilder): boolean {
-    const clientConfig = (qb as { client?: { config?: { client?: unknown }; dialect?: unknown } }).client
-    const client = clientConfig?.config?.client ?? clientConfig?.dialect
-    return typeof client === 'string' && POSTGRES_CLIENTS.has(client)
   }
 
   #applySpecialOp(qb: Knex.QueryBuilder, field: string, op: string, value: any, useOr: boolean): Knex.QueryBuilder {

@@ -174,7 +174,7 @@ it('49 nested groups are accepted and the 50th throws', () => {
 describe('a raw condition that skipped from()', () => {
   const knexDb = knex({ client: 'better-sqlite3', useNullAsDefault: true })
   const kyselyDb = new Kysely<any>({ dialect: new SqliteDialect({ database: new Database(':memory:') }) })
-  const toKnex = (condition: Condition): unknown => forKnex(condition)(knexDb('t')).toSQL()
+  const toKnex = (condition: Condition): unknown => forKnex('sqlite', condition)(knexDb('t')).toSQL()
   const toKysely = (condition: Condition) => forKysely('sqlite', condition)(kyselyDb.selectFrom('t').selectAll()).compile()
   const toMikroOrm = (condition: Condition): unknown => forMikroOrm('postgres', condition)
 

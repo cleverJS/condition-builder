@@ -1,7 +1,7 @@
 import type { Expression, ExpressionBuilder, sql as kyselySql, SqlBool } from 'kysely'
 
 import { Condition, ConditionGroup, ConditionItem } from '../builder'
-import { checkDialect, isConditionGroup, mapFieldName, PATTERN_OPS, pruneEmptyGroups, SqlDialect } from '../utils'
+import { isConditionGroup, ISqlAdapterOptions, likeOperator, mapFieldName, PATTERN_OPS, pruneEmptyGroups, requireDialect, SqlDialect } from '../utils'
 
 import { IConditionSerializer, ISerializationOptions } from './interfaces/IConditionAdapter'
 
@@ -49,17 +49,18 @@ const KYSELY_BINARY_OPS: Record<string, string> = {
  * Adapter to convert ConditionGroup or ConditionItem to Kysely query conditions.
  */
 export class KyselyConditionAdapter implements IConditionSerializer<KyselyConditionApplier> {
-  public constructor() {
+  readonly #dialect: SqlDialect
+
+  public constructor(options: ISqlAdapterOptions) {
     if (!kyselyAvailable) {
       throw new Error(
         'KyselyConditionAdapter requires the "kysely" package to be installed. ' + 'Install it with: npm install kysely or pnpm add kysely'
       )
     }
+    this.#dialect = requireDialect('KyselyConditionAdapter', options)
   }
 
   public serialize(condition: Condition, options?: ISerializationOptions): KyselyConditionApplier {
-    // Fail at serialize() rather than when the applier runs: an unknown dialect is a setup error
-    checkDialect(options?.dialect)
     return (<QB>(qb: QB): QB => {
       // Empty groups are a no-op by contract; prune them so a nested empty $or
       // cannot collapse the whole query to `1 = 0`
@@ -111,7 +112,7 @@ export class KyselyConditionAdapter implements IConditionSerializer<KyselyCondit
     }
 
     if (PATTERN_OPS.has(op)) {
-      return this.#buildPattern(field, op, value as string, options?.dialect)
+      return this.#buildPattern(field, op, value as string)
     }
 
     const binaryOp = KYSELY_BINARY_OPS[op]
@@ -126,18 +127,16 @@ export class KyselyConditionAdapter implements IConditionSerializer<KyselyCondit
    * Pattern operators carry an explicit `ESCAPE ?` clause so that
    * backslash-escaped wildcards (see escapeLikeValue) behave identically on
    * every dialect — SQLite and MSSQL have no default escape character.
-   * ILIKE is written for 'postgres' and when no dialect is given; the other
-   * dialects have no ILIKE, so LIKE is used and case-insensitivity relies on
-   * the column collation (same as the Knex adapter).
+   * ILIKE is written for 'postgres'; the other dialects have no ILIKE, so LIKE
+   * is used and case-insensitivity relies on the column collation (same as the
+   * Knex adapter).
    * Caveat: MySQL's server-side prepared statements reject a placeholder in
    * ESCAPE (error 1210); Kysely's default MysqlDialect uses the text protocol
    * and is unaffected.
    */
-  #buildPattern(field: string, op: string, value: string, dialect?: SqlDialect): KyselyBoolExpression {
-    const negated = op === '$notlike' || op === '$notilike'
-    const insensitive = op === '$ilike' || op === '$notilike'
-    const likeOp = insensitive && (dialect === undefined || dialect === 'postgres') ? 'ilike' : 'like'
-    const operator = sql.raw(`${negated ? 'not ' : ''}${likeOp}`)
+  #buildPattern(field: string, op: string, value: string): KyselyBoolExpression {
+    const { negated, like } = likeOperator(op, this.#dialect)
+    const operator = sql.raw(`${negated ? 'not ' : ''}${like}`)
     return sql<SqlBool>`${sql.ref(field)} ${operator} ${value} escape ${'\\'}`
   }
 

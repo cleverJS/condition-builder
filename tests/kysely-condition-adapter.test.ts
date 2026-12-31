@@ -2,7 +2,7 @@ import Database from 'better-sqlite3'
 import { Kysely, SqliteDialect } from 'kysely'
 import { describe, expect, it } from 'vitest'
 
-import { Condition, KyselyConditionAdapter, SqlDialect } from '../src'
+import { Condition, SqlDialect } from '../src'
 
 import { forKysely } from './support/adapters'
 
@@ -11,7 +11,6 @@ import { forKysely } from './support/adapters'
 describe('KyselyConditionAdapter', () => {
   const db = new Kysely<any>({ dialect: new SqliteDialect({ database: new Database(':memory:') }) })
   const users = db.selectFrom('users').selectAll()
-  const adapter = new KyselyConditionAdapter()
 
   it('names are quoted and mapped, values are bound', () => {
     const condition: Condition = {
@@ -43,34 +42,20 @@ describe('KyselyConditionAdapter', () => {
     expect(parameters).toEqual(['John', 'x', 18, '%@example.com', '\\', 'guest', 'bot', 1, 5])
   })
 
-  it('converts ilike pattern (passed through as ilike operator)', () => {
-    const { sql, parameters } = adapter.serialize({ field: 'name', op: '$ilike', value: '%Alice%' })(users).compile()
+  it('writes ilike only for postgres', () => {
+    const sqlFor = (dialect: SqlDialect, op: '$ilike' | '$notilike'): string =>
+      forKysely(dialect, { field: 'name', op, value: 'a%' })(users).compile().sql
 
-    expect(sql).toMatch(/"name"\s+ilike\s+\?\s+escape\s+\?/i)
-    expect(parameters).toEqual(['%Alice%', '\\'])
-  })
-
-  it('uses ilike only without a dialect or for postgres', () => {
-    const sqlFor = (op: '$ilike' | '$notilike', dialect?: SqlDialect): string =>
-      adapter.serialize({ field: 'name', op, value: 'a%' }, { dialect })(users).compile().sql
-
-    for (const dialect of [undefined, 'postgres'] as const) {
-      expect(sqlFor('$ilike', dialect)).toContain('"name" ilike ? escape ?')
-      expect(sqlFor('$notilike', dialect)).toContain('"name" not ilike ? escape ?')
-    }
+    expect(sqlFor('postgres', '$ilike')).toContain('"name" ilike ? escape ?')
+    expect(sqlFor('postgres', '$notilike')).toContain('"name" not ilike ? escape ?')
     for (const dialect of ['mysql', 'sqlite', 'mssql'] as const) {
-      expect(sqlFor('$ilike', dialect)).toContain('"name" like ? escape ?')
-      expect(sqlFor('$notilike', dialect)).toContain('"name" not like ? escape ?')
+      expect(sqlFor(dialect, '$ilike')).toContain('"name" like ? escape ?')
+      expect(sqlFor(dialect, '$notilike')).toContain('"name" not like ? escape ?')
     }
-  })
-
-  it('rejects an unknown dialect at serialize(), also for conditions without a pattern', () => {
-    const options = { dialect: 'postgresql' as SqlDialect }
-    expect(() => adapter.serialize({ field: 'id', op: '$eq', value: 1 }, options)).toThrow(/Unknown dialect 'postgresql'/)
   })
 
   it('throws on unsupported operator', () => {
-    const applier = adapter.serialize({ field: 'name', op: '$bogus', value: 'x' } as unknown as Condition)
+    const applier = forKysely('sqlite', { field: 'name', op: '$bogus', value: 'x' } as unknown as Condition)
     expect(() => applier(users)).toThrow(/Unsupported operator/)
   })
 })

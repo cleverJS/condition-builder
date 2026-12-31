@@ -73,8 +73,8 @@ jobs:
             ${{ runner.os }}-pnpm-store-
       - name: Install dependencies (immutable)
         run: pnpm install --frozen-lockfile
-      - name: Typecheck
-        run: pnpm exec tsc --noEmit -p tsconfig.build.json
+      - name: Typecheck (with the tests)
+        run: pnpm exec tsc --noEmit -p tsconfig.json --rootDir .
       - name: Run tests (including the live PostgreSQL, MySQL and MSSQL suites)
         run: pnpm run tests:dialects
       - name: Build package

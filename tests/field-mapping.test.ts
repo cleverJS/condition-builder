@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 
-import { KendoFilterAdapter, MikroOrmConditionAdapter } from '../src/adapters'
+import { KendoFilterAdapter } from '../src/adapters'
 import type { FieldNameMapping } from '../src/adapters'
+
+import { forMikroOrm } from './support/adapters'
 
 describe('Field Name Mapping', () => {
   describe('Deserialization with KendoFilterAdapter', () => {
@@ -108,7 +110,6 @@ describe('Field Name Mapping', () => {
   describe('Round-trip with field mapping', () => {
     it('deserializes and then serializes with consistent field mapping', () => {
       const kendoAdapter = new KendoFilterAdapter()
-      const mikroAdapter = new MikroOrmConditionAdapter()
 
       const kendoFilter = {
         logic: 'and' as const,
@@ -140,7 +141,7 @@ describe('Field Name Mapping', () => {
         ],
       })
 
-      const mikroQuery = mikroAdapter.serialize(condition, { fieldMapping: serializeMapping })
+      const mikroQuery = forMikroOrm('postgres', condition, serializeMapping)
 
       // Verify final query uses snake_case
       expect(mikroQuery).toEqual({
