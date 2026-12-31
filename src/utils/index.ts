@@ -4,7 +4,7 @@ export { isConditionGroup, isSimpleValue, isComparisonValue, isRangeValue, isUnu
 export { readClientValue, refuseNul, writeNumber } from './client-value'
 export { fieldResolver, mapFieldName, resolveField, resolveValue } from './field-mapping'
 export { completeLikePattern, escapeLikeValue, toMssqlLikePattern } from './escape-like'
-export { likeOperator, requireDialect } from './dialect'
+export { likeEscape, likeOperator, requireDialect } from './dialect'
 export type { ISqlAdapterOptions, SqlDialect } from './dialect'
 export {
   validateCondition,

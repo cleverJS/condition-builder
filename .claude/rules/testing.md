@@ -53,6 +53,9 @@ The commands are in `CLAUDE.md`, and how the test databases start is in `docs/de
 - That file has no model of the expected rows. It compares the libraries with each other, so a fault that is the same
   in all of them shows only in `adapter-parity.test.ts`. A new Kendo operator comes in by itself, from
   `EKendoOperator`.
+- `tests/large-filters.test.ts`: no Kendo operator sends more than one parameter for a value to SQL Server. Text filters
+  and lists at the default limit run on PostgreSQL, MySQL and SQL Server. SQLite runs 900 text filters, the limit that
+  the page advises for it, and a list of 2000.
 - `tests/support/runs.ts` opens a table through every library on one database, for a test that compares rows.
 
 ## Rules

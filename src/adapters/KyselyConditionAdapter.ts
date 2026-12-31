@@ -5,6 +5,7 @@ import {
   completeLikePattern,
   isConditionGroup,
   ISqlAdapterOptions,
+  likeEscape,
   likeOperator,
   mapFieldName,
   PATTERN_OPS,
@@ -127,7 +128,7 @@ export class KyselyConditionAdapter implements IConditionSerializer<KyselyCondit
   }
 
   /**
-   * Pattern operators carry an explicit `ESCAPE ?` clause so that
+   * Pattern operators carry an explicit `ESCAPE` clause so that
    * backslash-escaped wildcards (see escapeLikeValue) behave identically on
    * every dialect — SQLite and MSSQL have no default escape character.
    * ILIKE is written for 'postgres'; the other dialects have no ILIKE, so LIKE
@@ -140,7 +141,8 @@ export class KyselyConditionAdapter implements IConditionSerializer<KyselyCondit
   #buildPattern(field: string, op: string, value: string): KyselyBoolExpression {
     const { negated, like } = likeOperator(op, this.#dialect)
     const operator = sql.raw(`${negated ? 'not ' : ''}${like}`)
-    return sql<SqlBool>`${sql.ref(field)} ${operator} ${completeLikePattern(value)} escape ${'\\'}`
+    const escape = likeEscape(this.#dialect)
+    return sql<SqlBool>`${sql.ref(field)} ${operator} ${completeLikePattern(value)} escape ${escape ? sql.raw(escape) : '\\'}`
   }
 
   #buildSpecialItem(eb: KyselyExpressionBuilder, field: string, op: string, value: unknown): KyselyBoolExpression {

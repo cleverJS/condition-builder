@@ -31,7 +31,7 @@ The table has one row for each entry of this page: the package that behaves unex
 | Knex, Kysely | [A `Date` goes to SQL Server in steps of 1/300 of a second](#a-date-goes-to-sql-server-in-steps-of-1300-of-a-second) | a filter by single milliseconds misses its row, or finds one more. **Not cured** |
 | Databases | [An empty `IN ()` is an error](#an-empty-in--is-an-error) | `1 = 0` or `1 = 1` in the query, `1 = ?` through Knex |
 | Databases | [SQL Server reads `[` in a pattern](#sql-server-reads--in-a-pattern) | `\[` in escaped text |
-| Databases | [Not every database has an escape character](#not-every-database-has-an-escape-character) | `escape ?` after every `LIKE` |
+| Databases | [Not every database has an escape character](#not-every-database-has-an-escape-character) | `escape ?` after every `LIKE`, and `escape '\'` on SQL Server |
 | MySQL drivers, MikroORM | [The MySQL mode `NO_BACKSLASH_ESCAPES` needs a driver that knows it](#the-mysql-mode-no_backslash_escapes-needs-a-driver-that-knows-it) | nothing through Knex and Kysely with the `mysql2` that the library demands. MikroORM does not support the mode. **Not cured** |
 | Databases | [Only PostgreSQL has `ILIKE`](#only-postgresql-has-ilike) | text filters follow the collation elsewhere |
 | SWC | [Minifying removes the names of the exports](#minifying-removes-the-names-of-the-exports) | nothing |
@@ -157,7 +157,7 @@ In a `LIKE` pattern of SQL Server, `[a-z]` is a set of characters. A search for 
 
 PostgreSQL and MySQL read a backslash in a pattern as the escape character. SQLite and SQL Server have none unless the query names one.
 
-- **The library** names it in every pattern of the Knex and Kysely adapters: `like ? escape ?`, with the backslash as a parameter. So all four databases read the escapes of a pattern alike.
+- **The library** names it in every pattern of the Knex and Kysely adapters: `like ? escape ?`, with the backslash as a parameter. For `'mssql'` it is `like ? escape '\'`, because SQL Server takes only 2100 parameters in a query: [ADR 0007](adr/0007-one-limit-for-the-size-of-a-filter.md). So all four databases read the escapes of a pattern alike.
 - **It stays.**
 
 ### The MySQL mode `NO_BACKSLASH_ESCAPES` needs a driver that knows it

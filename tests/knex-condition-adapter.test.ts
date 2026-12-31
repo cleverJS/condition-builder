@@ -1,9 +1,11 @@
-import knex from 'knex'
-import { describe, expect, it } from 'vitest'
+import knex, { Knex } from 'knex'
+import { TYPES } from 'tedious'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import { Condition, SqlDialect } from '../src'
+import { Condition, ConditionItem, SqlDialect } from '../src'
 
 import { forKnex } from './support/adapters'
+import { DATABASES, ILiveDatabase } from './support/databases'
 
 // Which rows each operator selects is in adapter-parity.test.ts
 
@@ -54,6 +56,12 @@ describe('the Knex client and the dialect of the adapter', () => {
     ['mssql', 'mssql'],
   ]
   const insensitive: Condition = { field: 'name', op: '$ilike', value: 'a%' }
+  const PATTERN: Record<SqlDialect, RegExp> = {
+    postgres: / ilike \? escape \?$/,
+    mysql: / like \? escape \?$/,
+    sqlite: / like \? escape \?$/,
+    mssql: / like \? escape '\\'$/,
+  }
 
   describe.each(CLIENTS)('%s', (client, own) => {
     const byName = knex({ client, useNullAsDefault: true })
@@ -64,7 +72,7 @@ describe('the Knex client and the dialect of the adapter', () => {
       ['class', byClass],
     ])(`given as a %s, runs only with '${own}'`, (_given, db) => {
       const { sql } = forKnex(own, insensitive)(db('t')).toSQL()
-      expect(sql).toMatch(own === 'postgres' ? / ilike \? escape \?$/ : / like \? escape \?$/)
+      expect(sql).toMatch(PATTERN[own])
       for (const other of DIALECTS.filter((dialect) => dialect !== own)) {
         expect(() => forKnex(other, insensitive)(db('t'))).toThrow(
           `KnexConditionAdapter was created with dialect '${other}', but the Knex client of the query is '${own}'`
@@ -93,5 +101,47 @@ describe('the Knex client and the dialect of the adapter', () => {
       expect(forKnex('mysql', insensitive)(query()).toSQL().sql).toContain('"name" like ')
       expect(forKnex('postgres', insensitive)(query()).toSQL().sql).toContain('"name" ilike ')
     }
+  })
+})
+
+const { create, skipReason } = DATABASES.find(({ dialect }) => dialect === 'mssql')!
+
+describe.skipIf(skipReason !== null)('a Knex that sends text to SQL Server as varchar', () => {
+  const TABLE = 'cb_knex_varchar'
+  let db: ILiveDatabase
+  let varchar: Knex
+
+  beforeAll(async () => {
+    db = await create()
+    const { connection, ...config } = db.knex.client.config
+    const mapBinding = (value: unknown) => (typeof value === 'string' ? { type: TYPES.VarChar, value } : undefined)
+    // Knex hides the password from a copy of the object
+    const { password } = connection
+    varchar = knex({ ...config, connection: { ...connection, password, options: { ...connection.options, mapBinding } } })
+    await db.knex.schema.dropTableIfExists(TABLE)
+    await db.knex.schema.createTable(TABLE, (t) => {
+      t.integer('id').primary()
+      t.specificType('code', 'char(12)')
+    })
+    await db.knex(TABLE).insert([
+      { id: 1, code: 'King' },
+      { id: 2, code: 'a_b' },
+      { id: 3, code: 'axb' },
+    ])
+  }, 60_000)
+
+  afterAll(async () => {
+    await varchar?.destroy()
+    await db?.knex.schema.dropTableIfExists(TABLE)
+    await db?.destroy()
+  })
+
+  // Compared as nvarchar, the spaces that fill a char column count, and none of these texts ends with its last letter
+  it.each<[ConditionItem, number[]]>([
+    [{ field: 'code', op: '$like', value: '%King' }, [1]],
+    [{ field: 'code', op: '$notlike', value: '%King' }, [2, 3]],
+    [{ field: 'code', op: '$like', value: 'a\\_b' }, [2]],
+  ])('%j is compared as varchar', async (condition, ids) => {
+    expect(await varchar(TABLE).orderBy('id').modify(forKnex('mssql', condition)).pluck('id')).toEqual(ids)
   })
 })

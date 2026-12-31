@@ -71,7 +71,7 @@ src/
     ├── field-mapping.ts             fieldMapping of serialize(), fields and types of deserialize(), resolveField(), resolveValue()
     ├── client-value.ts              the type of a client's value: text, or what types names
     ├── escape-like.ts               escapeLikeValue(), the pattern form for SQL Server
-    └── dialect.ts                   the database names, LIKE or ILIKE
+    └── dialect.ts                   the database names, LIKE or ILIKE, the escape character of a pattern
 tests/
 ├── adapter-parity.test.ts           one table of conditions, through every adapter on every database
 ├── condition-input.test.ts          what every entrance accepts and refuses

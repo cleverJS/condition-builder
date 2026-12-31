@@ -42,6 +42,9 @@ to throw is the table "Two kinds of error" in `.claude/rules/conditions.md`.
 
 - Knex and Kysely write `like ? escape ?` for every pattern, with the backslash as a parameter. SQLite and SQL
   Server have no escape character unless the query names one.
+- **For `'mssql'` it is `like ? escape '\'`, and only there:** `likeEscape()` in `utils/dialect.ts`. A second parameter
+  for each pattern breaks a filter that `maxValues` lets through. **Do not write `N'\'`:** it selects other rows where a
+  service sends its text as `varchar` (`docs/adr/0007-one-limit-for-the-size-of-a-filter.md`).
 - **Every pattern goes through `completeLikePattern()` on its way into a query,** or through `toMssqlLikePattern()`,
   which gives the same rows. A last backslash that escapes nothing then means a backslash on every database. The
   condition keeps the pattern as it was written: only the query changes.

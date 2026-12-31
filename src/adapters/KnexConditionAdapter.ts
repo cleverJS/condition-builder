@@ -5,6 +5,7 @@ import {
   completeLikePattern,
   isConditionGroup,
   ISqlAdapterOptions,
+  likeEscape,
   likeOperator,
   mapFieldName,
   PATTERN_OPS,
@@ -164,7 +165,7 @@ export class KnexConditionAdapter implements IConditionSerializer<KnexConditionA
   }
 
   /**
-   * Pattern operators are emitted as raw SQL with an explicit `ESCAPE ?` clause so
+   * Pattern operators are emitted as raw SQL with an explicit `ESCAPE` clause so
    * that backslash-escaped wildcards (see escapeLikeValue) behave identically on
    * every dialect — SQLite and MSSQL have no default escape character.
    * ILIKE is native on PostgreSQL-family dialects; elsewhere LIKE is used and
@@ -175,8 +176,9 @@ export class KnexConditionAdapter implements IConditionSerializer<KnexConditionA
    */
   #applyPattern(qb: Knex.QueryBuilder, field: string, op: string, value: string, useOr: boolean): Knex.QueryBuilder {
     const { negated, like } = likeOperator(op, this.#dialect)
-    const sqlText = `?? ${negated ? 'not ' : ''}${like} ? escape ?`
-    const bindings = [field, completeLikePattern(value), '\\']
+    const escape = likeEscape(this.#dialect)
+    const sqlText = `?? ${negated ? 'not ' : ''}${like} ? escape ${escape ?? '?'}`
+    const bindings = [field, completeLikePattern(value), ...(escape ? [] : ['\\'])]
     return useOr ? qb.orWhereRaw(sqlText, bindings) : qb.whereRaw(sqlText, bindings)
   }
 

@@ -366,9 +366,11 @@ It is 50 when you do not set it, and it cannot be higher. A grid seldom needs mo
 What a database takes decides how low you set it:
 
 - **PostgreSQL** allows 65535 parameters in a query. The default is far below that.
-- **SQL Server** allows 2100 parameters, and its driver uses two of them itself, so 2098 are left. Through Knex and Kysely each value is a parameter, and a text filter, such as `contains`, sends two: the pattern and the escape character. Your own query and your own conditions add theirs. So the default of 2000 does not protect SQL Server: 2000 text filters are 4000 parameters, and the query fails with a 500. Choose `maxValues` below 1000 if a filter can consist of text filters only. MikroORM writes the values into the text of the query, so this bound does not hold there.
-- **SQLite** refuses a group of about 1000 tests, with `Expression tree is too large`. A long list in one `in` is no problem. With SQLite, set `maxValues` below 1000.
+- **SQL Server** allows 2100 parameters, and its driver uses two of them itself, so 2098 are left. Through Knex and Kysely each value of the filter is one parameter at most. Your own query and your own conditions add theirs. With the default of 2000, 98 are left for them. If you need more, or set a higher `maxValues`, the query can fail with a 500. MikroORM writes the values into the text of the query, so this bound does not hold there.
+- **SQLite** allows an expression of 1000 levels, and refuses more with `Expression tree is too large`. Every test in a group adds a level, and the levels of nested groups can add up. A long list in one `in` is no problem. So the default of 2000 does not protect SQLite: with it, set `maxValues: 900`.
 - **MySQL:** no bound was measured for it.
+
+**A large filter is slow, also where the database takes it.** The limit does not protect a database from load. A text filter such as `contains` reads the text of every row that is left to check, once for each test. In one run on 20,000 rows, 100 such tests took 1 second on PostgreSQL, and 2000 took 20 seconds. A list of 2000 values in one `in` took milliseconds. So set `maxValues` as low as your grid allows, and give a route that takes long lists a higher number of its own. [ADR 0007](adr/0007-one-limit-for-the-size-of-a-filter.md) says why there is one limit for every database.
 
 A limit that is not a whole number in its range, such as `maxDepth: 0`, throws a plain `Error`: in the constructor when it stands there, and in `deserialize()` otherwise.
 

@@ -17,9 +17,9 @@ import {
 
 import { FieldType, IConditionDeserializer, IDeserializationLimits, IDeserializationOptions } from './interfaces/IConditionAdapter'
 
-// SQL Server takes the fewest parameters of the four databases: 2098 in a query. Through Knex and Kysely a text filter
-// sends two. SQLite refuses a group of about 1000 tests with "Expression tree is too large", but takes a long list.
-// So a service with one of these two can need a lower limit
+// SQL Server takes the fewest parameters of the four databases: 2098 in a query. No value of a filter costs more than one,
+// so 98 are left for the query of the service. SQLite takes a long list, but only about 1000 tests: a service with SQLite
+// needs a lower limit (docs/adr/0007-one-limit-for-the-size-of-a-filter.md)
 const DEFAULT_MAX_VALUES = 2000
 
 /**

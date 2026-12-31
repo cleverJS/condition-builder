@@ -48,9 +48,11 @@ describe('KyselyConditionAdapter', () => {
 
     expect(sqlFor('postgres', '$ilike')).toContain('"name" ilike ? escape ?')
     expect(sqlFor('postgres', '$notilike')).toContain('"name" not ilike ? escape ?')
-    for (const dialect of ['mysql', 'sqlite', 'mssql'] as const) {
+    for (const dialect of ['mysql', 'sqlite'] as const) {
       expect(sqlFor(dialect, '$ilike')).toContain('"name" like ? escape ?')
       expect(sqlFor(dialect, '$notilike')).toContain('"name" not like ? escape ?')
     }
+    expect(sqlFor('mssql', '$ilike')).toContain(`"name" like ? escape '\\'`)
+    expect(sqlFor('mssql', '$notilike')).toContain(`"name" not like ? escape '\\'`)
   })
 })

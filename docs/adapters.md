@@ -205,7 +205,7 @@ const condition = ConditionBuilder.create().where('title').like(`%${escapeLikeVa
 
 A pattern that you write yourself can end with a single backslash, which escapes nothing. Every adapter reads it as a backslash at the end, on every database: `%Computer\` finds the text that ends with `Computer\`. This does not replace the escaping: around text that a person typed, still use `escapeLikeValue()`.
 
-**The Knex and Kysely adapters** tell the database that the backslash is the escape character: they write `LIKE ? ESCAPE ?`. So all four databases read the escapes of a pattern alike. Which characters count as equal is still decided by the collation: [What differs between the databases](#what-differs-between-the-databases) has the cases.
+**The Knex and Kysely adapters** tell the database that the backslash is the escape character: they write `LIKE ? ESCAPE ?`. For `'mssql'` they write `LIKE ? ESCAPE '\'`, because SQL Server [takes only 2100 parameters](client-filters.md#limit-the-size-of-a-filter) in a query. So all four databases read the escapes of a pattern alike. Which characters count as equal is still decided by the collation: [What differs between the databases](#what-differs-between-the-databases) has the cases.
 
 One thing depends on the driver. In the MySQL mode `NO_BACKSLASH_ESCAPES` the driver must know the mode, as `mysql2` does from 3.25.0. [Library workarounds](library-workarounds.md#the-mysql-mode-no_backslash_escapes-needs-a-driver-that-knows-it) has the details.
 
@@ -345,8 +345,8 @@ const names = await findNames(condition) // your own query through the adapter
 expect(names).toEqual(['a_b'])
 ```
 
-The row `a_b` must be found. With a wrong name the search becomes case-sensitive, or the database does not read the escape, and the row is missing. The row `axb` must stay out: it shows that the underscore is searched as a character and not as a wildcard. A test with plain text such as `john` can stay green with a wrong name.
+The row `a_b` must be found. With a wrong name the query fails, or the search becomes case-sensitive, or the database does not read the escape. In the last two cases the row is missing. The row `axb` must stay out: it shows that the underscore is searched as a character and not as a wildcard. A test with plain text such as `john` can stay green with a wrong name.
 
 If the column has a case-sensitive collation on MySQL or SQL Server, search for `a_b`. The MikroORM adapter with `'sqlite'` throws for this text, as [Text search through MikroORM](#text-search-through-mikroorm) says.
 
-With Kysely the test tells `'postgres'` from the other three names, and not these three from each other. That is harmless: the Kysely adapter writes the same query for `'mysql'`, `'sqlite'` and `'mssql'`.
+With Kysely the test can stay green for a wrong name when neither the name nor the database is PostgreSQL. The rows are right in these cases. But on SQL Server with the name `'mysql'` or `'sqlite'`, a text filter sends two parameters in place of one, and [a large filter](client-filters.md#limit-the-size-of-a-filter) fails. So if your database is SQL Server, also check by eye that the name is `'mssql'`.
