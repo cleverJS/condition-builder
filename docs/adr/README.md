@@ -13,6 +13,7 @@ Each file here (an ADR, architecture decision record) explains one decision abou
 | [0005](0005-null-in-code-is-an-error.md) | `null` in a call of the builder is an error, and a condition that is data keeps `null` as `IS NULL` |
 | [0006](0006-the-server-chooses-the-type-of-a-clients-value.md) | The server chooses the type of a client's value: text without a word from the service, and the type that `types` names |
 | [0007](0007-one-limit-for-the-size-of-a-filter.md) | One limit bounds the size of a client's filter on every database, and on SQL Server each of its values costs one parameter |
+| [0008](0008-mysql2-is-no-peer-package.md) | `mysql2` is no peer package: the version that a service needs stands in the documents |
 
 ## Conventions
 

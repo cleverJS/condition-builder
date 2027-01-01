@@ -8,6 +8,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [3.1.0] - Unreleased
+
+Nothing in this version stops code that worked: it asks for less than 3.0.0 did.
+
+### Changed
+
+- **`mysql2` is no peer package any more.** Before, it was an optional one, only to demand a version: no code of the library loads the driver. GitHub Packages does not pass the word "optional" on, so npm and pnpm installed `mysql2`, with six packages of its own, in services that have no MySQL. A service with `mysql2` still needs 3.26.7 or later, but no install reports an older one now. Look yourself, with `npm ls mysql2` or `pnpm why mysql2`. Knex, Kysely and MikroORM still arrive in a service that uses only one of them: [An optional peer package arrives as a required one](docs/library-workarounds.md#an-optional-peer-package-arrives-as-a-required-one) says what stops that. See [ADR 0008](docs/adr/0008-mysql2-is-no-peer-package.md).
+
 ## [3.0.0] - 2026-12-31
 
 This version closes the ways in which a filter from a browser could reach more than it should. The Kendo adapter demands the list of fields that a client may use, it gives every value a type that the server chose, and every adapter checks a condition before it writes a query. The adapters are told which database they write for, so text filters work on SQL Server and MySQL through all three. Named imports work in ES modules.
@@ -121,7 +129,8 @@ A condition that 2.0.0 built and that was stored as JSON keeps its old meaning.
 
 For versions before 2.0.0, see the [git tags](https://github.com/cleverJS/condition-builder/tags) and `git log`.
 
-[Unreleased]: https://github.com/cleverJS/condition-builder/compare/3.0.0...HEAD
+[Unreleased]: https://github.com/cleverJS/condition-builder/compare/3.1.0...HEAD
+[3.1.0]: https://github.com/cleverJS/condition-builder/compare/3.0.0...3.1.0
 [3.0.0]: https://github.com/cleverJS/condition-builder/compare/2.0.1...3.0.0
 [2.0.1]: https://github.com/cleverJS/condition-builder/compare/2.0.0...2.0.1
 [2.0.0]: https://github.com/cleverJS/condition-builder/compare/1.1.0...2.0.0

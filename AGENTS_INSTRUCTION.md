@@ -4,7 +4,7 @@
 
 ## Package overview
 
-Builds a `WHERE` condition as a plain object (`Condition`), checks it, and turns it into a query of Knex, Kysely or MikroORM. Reads Kendo UI grid filters from a client. CommonJS; named imports also work from ES modules. Node.js 22.17 or later. Optional peers, install only what the service uses: `knex` >=3.0.1, `kysely` ^0.28.18 or >=0.29.7, `@mikro-orm/core` ^6.6.22 or >=7.2.17, and `mysql2` >=3.26.7 where the service has it. Lower versions have known faults. With MikroORM on MySQL, override `mysql2` in the service (npm: `overrides` in `package.json`; pnpm 10.5 or later: `overrides` in `pnpm-workspace.yaml`; an older pnpm: `pnpm.overrides` in `package.json`): MikroORM brings an older one, and no install reports it. One entry point:
+Builds a `WHERE` condition as a plain object (`Condition`), checks it, and turns it into a query of Knex, Kysely or MikroORM. Reads Kendo UI grid filters from a client. CommonJS; named imports also work from ES modules. Node.js 22.17 or later. Optional peers, a service needs only the one it uses: `knex` >=3.0.1, `kysely` ^0.28.18 or >=0.29.7, `@mikro-orm/core` ^6.6.22 or >=7.2.17. GitHub Packages does not pass the word "optional" on, so npm and pnpm install all three unless a setting stops them: `docs/library-workarounds.md`, "An optional peer package arrives as a required one". `mysql2`, where the service has it, must be >=3.26.7. It is no peer, so no install reports an older one: check with `npm ls mysql2` or `pnpm why mysql2`. Lower versions have known faults. With MikroORM on MySQL, override `mysql2` in the service (npm: `overrides` in `package.json`; pnpm 10.5 or later: `overrides` in `pnpm-workspace.yaml`; an older pnpm: `pnpm.overrides` in `package.json`): MikroORM brings an older one. One entry point:
 
 ```ts
 import {
@@ -164,7 +164,7 @@ const users = await em.find(User, toMikroOrm.serialize<User>(condition)) // a Fi
 - **MikroORM on SQL Server, `varchar`:** text of a property with a custom `Type`, or for a `varchar` column with its own collation, goes out as `varchar` and loses characters outside the code page. Do not use a text filter on it for an update or delete. For a relation the value is the id.
 - **Knex or Kysely inside MikroORM** (column names, use `fieldMapping`): v6 `em.createQueryBuilder(Entity).select('id').getKnexQuery().modify(applier)`, awaited itself, never through `em.getConnection().execute()`. Cast the query with `as unknown as Knex.QueryBuilder` when the service has another Knex than MikroORM 6 brings: the types of two Knex versions do not fit; v7 `em.getKysely()`, after `await orm.connect()` on MySQL.
 - **Kysely on SQLite** cannot send a boolean or a `Date`.
-- **The MySQL mode `NO_BACKSLASH_ESCAPES`** works through Knex and Kysely with the `mysql2` that the library demands (the driver knows the mode from 3.25.0). MikroORM 6 and 7 do not support the mode: never give MikroORM a connection with it. The package `mysql` does not know it either.
+- **The MySQL mode `NO_BACKSLASH_ESCAPES`** works through Knex and Kysely with `mysql2` 3.26.7 or later (the driver knows the mode from 3.25.0). MikroORM 6 and 7 do not support the mode: never give MikroORM a connection with it. The package `mysql` does not know it either.
 - `serialize()` throws `ConditionInputError` for a faulty condition, and for `undefined` or `null`. Do not change a condition object after you applied it to a Knex query.
 
 ## 5. Registry

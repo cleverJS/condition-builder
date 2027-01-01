@@ -1,15 +1,15 @@
 # Library workarounds
 
-Some code of the library is there only because Knex, Kysely, MikroORM, a database driver, a database or a build tool does something unexpected. This page lists these places, and also the faults that the library does not cure. Read it for one of two reasons:
+Some code of the library is there only because Knex, Kysely, MikroORM, a database driver, a database, a build tool or the registry does something unexpected. This page lists these places, and also the faults that the library does not cure. Read it for one of two reasons:
 
-- **You see something odd in a service,** such as `[_]` in a logged query, a text filter that throws for a backslash, or a field name that is refused. The table says whether the library does it on purpose.
+- **You see something odd in a service,** such as `[_]` in a logged query, a text filter that throws for a backslash, a field name that is refused, or a query library that you did not install. The table says whether the library does it on purpose.
 - **You raise the version of one of these packages in the repository.** The entries say what can then be taken out. Start with [the steps](#when-you-raise-the-version-of-a-package).
 
 A design choice of the library is not listed here. Those are in the [decision records](adr/README.md).
 
 - [All entries](#all-entries)
 - [Names that a library reads in its own way](#names-that-a-library-reads-in-its-own-way)
-- [MikroORM](#mikroorm), [Knex](#knex), [Kysely](#kysely), [The databases](#the-databases), [The build](#the-build)
+- [MikroORM](#mikroorm), [Knex](#knex), [Kysely](#kysely), [The databases](#the-databases), [The build](#the-build), [The registry](#the-registry)
 - [Add an entry](#add-an-entry)
 - [When you raise the version of a package](#when-you-raise-the-version-of-a-package)
 
@@ -32,9 +32,10 @@ The table has one row for each entry of this page: the package that behaves unex
 | Databases | [An empty `IN ()` is an error](#an-empty-in--is-an-error) | `1 = 0` or `1 = 1` in the query, `1 = ?` through Knex |
 | Databases | [SQL Server reads `[` in a pattern](#sql-server-reads--in-a-pattern) | `\[` in escaped text |
 | Databases | [Not every database has an escape character](#not-every-database-has-an-escape-character) | `escape ?` after every `LIKE`, and `escape '\'` on SQL Server |
-| MySQL drivers, MikroORM | [The MySQL mode `NO_BACKSLASH_ESCAPES` needs a driver that knows it](#the-mysql-mode-no_backslash_escapes-needs-a-driver-that-knows-it) | nothing through Knex and Kysely with the `mysql2` that the library demands. MikroORM does not support the mode. **Not cured** |
+| MySQL drivers, MikroORM | [The MySQL mode `NO_BACKSLASH_ESCAPES` needs a driver that knows it](#the-mysql-mode-no_backslash_escapes-needs-a-driver-that-knows-it) | nothing through Knex and Kysely with `mysql2` 3.26.7 or later. MikroORM does not support the mode. **Not cured** |
 | Databases | [Only PostgreSQL has `ILIKE`](#only-postgresql-has-ilike) | text filters follow the collation elsewhere |
 | SWC | [Minifying removes the names of the exports](#minifying-removes-the-names-of-the-exports) | nothing |
+| GitHub Packages | [An optional peer package arrives as a required one](#an-optional-peer-package-arrives-as-a-required-one) | npm and pnpm install Knex, Kysely and MikroORM in a service that uses only one of them. **Not cured** |
 
 ## Names that a library reads in its own way
 
@@ -53,7 +54,7 @@ Each of these names can come from a client, as the field of a filter.
 - **For a column with a `?` through Knex,** the target depends on the database. On PostgreSQL and SQL Server, put one backslash before the `?`. For the column `a?b`, that is `{ fieldMapping: { answer: 'a\\?b' } }` in TypeScript. On MySQL and SQLite, and through Kysely on every database, write the name as it is: `'a?b'`. The other form is an error of the database.
 - **Not covered: a column with a `?` through MikroORM 6.** Every filter on its property is an error of MikroORM, `Query has more placeholders than parameters`. MikroORM 7 finds the rows. With version 6, use the Knex adapter for such a column.
 - **Not covered: names that every JavaScript object has,** such as `constructor` and `toString`. A filter on such a field ends in an error of MikroORM 6 and 7. With `'*'` a client can send one. A list of fields refuses it, unless the list holds the name.
-- **Not covered: the package `mysql`.** The targets of `fieldMapping` are not checked. So with this driver, never map a field to a column whose name holds a `?`. Use `mysql2`, or rename the column. With `mysql2` in the version that this library demands, 3.26.7 or later, such a column is safe.
+- **Not covered: the package `mysql`.** The targets of `fieldMapping` are not checked. So with this driver, never map a field to a column whose name holds a `?`. Use `mysql2`, or rename the column. With `mysql2` 3.26.7 or later, the version that this library needs, such a column is safe.
 - **It stays,** also if one of these packages changes. The rule is one for all adapters, so that a condition means the same everywhere. `tests/condition-input.test.ts` tests it at every entrance.
 
 ## MikroORM
@@ -164,7 +165,7 @@ PostgreSQL and MySQL read a backslash in a pattern as the escape character. SQLi
 
 In this SQL mode, a backslash in a quoted text is an ordinary character. A driver that writes the values into the text of the query has to know the mode. With a driver that does not, a query is not safe in this mode, with every query library and also without this one. The patterns of the Knex and Kysely adapters then fail too, with error 1210, `Incorrect arguments to ESCAPE`.
 
-- **The library does not cure this. The driver does.** `mysql2` reads the mode of the session from 3.25.0 on, and this library demands 3.26.7 or later wherever `mysql2` is installed. With it, the Knex and Kysely adapters select the right rows in this mode, for plain values and for patterns. `tests/mysql-no-backslash-escapes.test.ts` runs that on a live server. The driver learns the mode from the answers of the server. Where it can learn it too late, as with a mode that the server sets through `init_connect`, `mysql2` has the option `noBackslashEscapes`.
+- **The library does not cure this. The driver does.** `mysql2` reads the mode of the session from 3.25.0 on, and a service with `mysql2` needs 3.26.7 or later for this library. No install checks that: [`mysql2` is no peer package](adr/0008-mysql2-is-no-peer-package.md). With it, the Knex and Kysely adapters select the right rows in this mode, for plain values and for patterns. `tests/mysql-no-backslash-escapes.test.ts` runs that on a live server. The driver learns the mode from the answers of the server. Where it can learn it too late, as with a mode that the server sets through `init_connect`, `mysql2` has the option `noBackslashEscapes`.
 - **Not covered: the package `mysql`.** It does not know the mode. Use `mysql2`.
 - **Not covered: MikroORM.** MikroORM 6 and 7 do not support this mode. Do not give MikroORM a connection with it. That includes a query that MikroORM 6 hands to the Knex adapter. Run the queries that need the mode through Knex or Kysely, on a connection of their own.
 - **The note about MikroORM can go** when MikroORM supports the mode. Its [pull request 8785](https://github.com/mikro-orm/mikro-orm/pull/8785) for it was closed without a merge on 2026-11-20. No test of this repository runs MikroORM in this mode.
@@ -183,6 +184,30 @@ The package is CommonJS. Node.js finds the names that an ES module can import fr
 
 - **The library** is built without `jsc.minify` in `.swcrc`.
 - **It can go** when `pnpm check:package` passes with the minifier switched on. That check loads the packed package from an ES module.
+
+## The registry
+
+### An optional peer package arrives as a required one
+
+The library names Knex, Kysely and MikroORM as optional peer packages, so that a service installs only the one that it uses. The word "optional" stands in a field of its own in `package.json`, `peerDependenciesMeta`. GitHub Packages leaves this field out of what it tells a package manager about a package. npm and pnpm then read every peer package as a required one, and install it. In a service that has only `kysely` and `pg`, pnpm 10.34.10 and npm 11.19.1 also installed `knex` and `@mikro-orm/core`. From a registry that keeps the field, they installed neither.
+
+- **The library does not cure this.** It can only name fewer peer packages. For this reason [`mysql2` is none](adr/0008-mysql2-is-no-peer-package.md): no code of the library loads it.
+- **For a service with pnpm:** write the marks yourself, with the setting `packageExtensions`:
+
+  ```yaml
+  packageExtensions:
+    '@cleverjs/condition-builder':
+      peerDependenciesMeta:
+        knex: { optional: true }
+        kysely: { optional: true }
+        '@mikro-orm/core': { optional: true }
+  ```
+
+  `autoInstallPeers: false` cures it too. That setting holds for all packages of the service.
+- **For a service with npm:** there is only `legacy-peer-deps=true` in `.npmrc`. It also holds for all packages.
+- **The setting must stand before the library is added.** A package that the lockfile already names stays, also after `pnpm dedupe`. This removed it: remove the library, install, and add the library again. It was run with pnpm 10.7.0 and 10.34.10.
+- **In `pnpm-workspace.yaml`, `packageExtensions` changes a checksum in the lockfile.** A Docker image that does not copy that file then stops at `pnpm install --frozen-lockfile`, with `ERR_PNPM_LOCKFILE_CONFIG_MISMATCH`. In the field `pnpm` of `package.json` the setting works with pnpm 10, also in such an image. pnpm 11 no longer reads that field.
+- **It can go** when GitHub Packages serves the field, or when the package is published to a registry that does. Then this entry and its sentence in the README go. Users report that GitHub support gives no date: [discussion 51104](https://github.com/orgs/community/discussions/51104), open, read on 2027-01-01.
 
 ## Add an entry
 
