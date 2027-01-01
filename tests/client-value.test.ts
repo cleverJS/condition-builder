@@ -177,7 +177,9 @@ describe('the value of a client becomes the type that the server names', () => {
       }
       for (const [operator, op] of Object.entries(COMPARISONS)) {
         if (typeof sent === 'boolean' || typeof inCondition === 'boolean') {
-          expect(() => read(operator, sent, options), operator).toThrow(/^condition \(field 'Sent'\): \$\w+ requires a comparable value/)
+          expect(() => read(operator, sent, options), operator).toThrow(
+            new ConditionInputError(`filter (field 'Sent'): '${operator}' requires a comparable value (string|number|Date)`)
+          )
         } else {
           expect(read(operator, sent, options), operator).toEqual({ field: 'column', op, value: inCondition })
         }
@@ -191,7 +193,7 @@ describe('the value of a client becomes the type that the server names', () => {
           )
         )
       } else {
-        expect(() => read('in', [sent], options)).toThrow(/^(condition \(field 'Sent'\): \$in|Kendo 'in' filter for field 'Sent') requires an array/)
+        expect(() => read('in', [sent], options)).toThrow(/^(filter \(field 'Sent'\): 'in'|Kendo 'in' filter for field 'Sent') requires an array/)
       }
     }
   )

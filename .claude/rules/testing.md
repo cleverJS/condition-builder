@@ -40,7 +40,9 @@ The commands are in `CLAUDE.md`, and how the test databases start is in `docs/de
   `validateCondition()` and `serialize()` of the three adapters. An operator needs a row in both of its operator tables.
 - `tests/condition-input-error.test.ts`: which `throw` is a `ConditionInputError` and which a plain `Error`. A new
   `throw` goes into one of its two tables.
-- `tests/kendo-filter-adapter.test.ts`: each Kendo operator, each form of `fields`, the limits.
+- `tests/kendo-filter-adapter.test.ts`: each Kendo operator, each form of `fields`, the limits, and the texts of the
+  errors. Tests of services compare these texts, so a text in its table `UNCHANGED` changes only with a changelog entry.
+- `tests/client-value.test.ts`: what a value of a client becomes, the options `types` and `normalize`.
 - `tests/mysql-no-backslash-escapes.test.ts`: MySQL in the mode `NO_BACKSLASH_ESCAPES`, through Knex and Kysely. It
   sets the mode for its own connections only. A test that sets it for the server breaks the other suites.
 - `tests/client-value-databases.test.ts`: a client's value on the four databases, with a type and without. It holds

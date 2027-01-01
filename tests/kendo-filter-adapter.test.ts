@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { anyCase, Condition, ConditionInputError, IDeserializationLimits, resolveField } from '../src'
+import { anyCase, Condition, ConditionBuilder, ConditionInputError, IDeserializationLimits, resolveField } from '../src'
 import {
   AdapterType,
   AllowedFields,
@@ -492,9 +492,8 @@ describe('KendoFilterAdapter', () => {
 
       it.each(['*', 'users.*', 'name??', '$exists', '$or', '__proto__'])('refuses %s from a client', (name) => {
         const refusal = `(field '${name}'): a field name must not start with '$', contain '*' or '?', or be '__proto__'`
-        for (const filter of [leaf(name), and(leaf(name))]) {
-          expect(() => adapter.deserialize(filter, { fields })).toThrow(refusal)
-        }
+        expect(() => adapter.deserialize(leaf(name), { fields })).toThrow(new ConditionInputError(`filter ${refusal}`))
+        expect(() => adapter.deserialize(and(leaf(name)), { fields })).toThrow(new ConditionInputError(`filters[0] ${refusal}`))
         expect(() => resolveField(name, fields)).toThrow(new ConditionInputError(`request ${refusal}`))
       })
 
@@ -678,6 +677,119 @@ describe('KendoFilterAdapter', () => {
           new ConditionInputError("Kendo filter with 'field' or 'operator' must not contain 'logic' or 'filters'")
         )
       })
+    })
+  })
+
+  describe('the text of an error for a filter', () => {
+    const leaf: KendoFilter = { field: 'name', operator: 'eq', value: 1 }
+    const and = (...filters: KendoFilter[]): KendoFilter => ({ logic: 'and', filters })
+    const or = (...filters: KendoFilter[]): KendoFilter => ({ logic: 'or', filters })
+    const renamed: IDeserializationOptions = { fields: ['name', { id: 'internal_id' }] }
+
+    const PLACES: Array<[place: string, around: (test: KendoFilter) => KendoFilter]> = [
+      ['filter', (test) => test],
+      ['filters[0]', (test) => and(test)],
+      ['filters[1]', (test) => or(leaf, test)],
+      ['filters[1].filters[0]', (test) => and(leaf, or(test, leaf))],
+      ['filters[0].filters[2].filters[1]', (test) => or(and(leaf, leaf, or(leaf, test)))],
+    ]
+    const OF_A_VALUE: Array<[rest: object, text: string]> = [
+      [{ operator: 'eq' }, "value is required for operator 'eq'"],
+      [{ operator: 'EQ' }, "value is required for operator 'EQ'"],
+      [{ operator: 'neq', value: { $ne: null } }, "'neq' requires a simple value (string|number|Date|boolean|null)"],
+      [{ operator: 'gt', value: null }, "'gt' requires a comparable value (string|number|Date)"],
+      [{ operator: 'Lte', value: true }, "'Lte' requires a comparable value (string|number|Date)"],
+      [{ operator: 'eq', value: NaN }, "'eq' requires finite numbers and valid dates, got NaN"],
+      [{ operator: 'gte', value: JSON.parse('1e999') }, "'gte' requires finite numbers and valid dates, got Infinity"],
+    ]
+
+    it.each(OF_A_VALUE)('names the place in the filter and the operator as the client wrote it: %j', (rest, text) => {
+      for (const [place, around] of PLACES) {
+        const filter = around({ field: 'id', ...rest } as KendoFilter)
+        expect(() => adapter.deserialize(filter, renamed), place).toThrow(new ConditionInputError(`${place} (field 'id'): ${text}`))
+      }
+    })
+
+    it('names them also for a list whose values the type of the field turns into flags', () => {
+      const flags: IDeserializationOptions = { fields: ['id'], types: { id: 'boolean' } }
+      const filter = and(leaf, { field: 'id', operator: 'in', value: ['true'] })
+      expect(() => adapter.deserialize(filter, { ...flags, fields: ['id', 'name'] })).toThrow(
+        new ConditionInputError("filters[1] (field 'id'): 'in' requires an array of strings or numbers")
+      )
+    })
+
+    it.each(['$x', 'users.*', 'name??', '__proto__'])('names the place of a field name that no condition may hold: %s', (field) => {
+      const text = `(field '${field}'): a field name must not start with '$', contain '*' or '?', or be '__proto__'`
+      for (const [place, around] of PLACES) {
+        const filter = around({ field, operator: 'eq', value: 1 })
+        expect(() => adapter.deserialize(filter, ANY), place).toThrow(new ConditionInputError(`${place} ${text}`))
+      }
+    })
+
+    it('shows nothing of the inside of a condition, whatever is wrong with a test', () => {
+      const WRONG: object[] = [
+        ...OF_A_VALUE.map(([rest]) => rest),
+        ...['gt', 'gte', 'lt', 'lte', 'in', ...TEXT_OPERATORS].map((operator) => ({ operator, value: null })),
+        { operator: 'in', value: [1, NaN] },
+        { operator: 'eq', value: [1] },
+        { operator: 'near', value: 1 },
+        { value: 1 },
+      ]
+      for (const rest of WRONG) {
+        for (const [place, around] of PLACES) {
+          const run = (): unknown => adapter.deserialize(around({ field: 'id', ...rest } as KendoFilter), renamed)
+          expect(run, `${place} ${JSON.stringify(rest)}`).toThrow(/^(?!.*(condition|\$|internal_id)).*'id'/)
+        }
+      }
+    })
+
+    const deep = (levels: number): KendoFilter => (levels === 0 ? leaf : and(deep(levels - 1)))
+    const UNCHANGED: Array<[filter: unknown, text: string]> = [
+      [{ field: 'id', operator: 'contains' }, "Kendo 'contains' filter for field 'id' requires a value (string|number|boolean)"],
+      [{ field: 'id', operator: 'contains', value: NaN }, "Kendo 'contains' filter for field 'id' requires a finite number, got NaN"],
+      [{ field: 'id', operator: 'eq', value: 'a\0' }, "Kendo 'eq' filter for field 'id' takes no text with the character NUL"],
+      [{ field: 'id', operator: 'in', value: 5 }, "Kendo 'in' filter for field 'id' requires an array of strings or numbers"],
+      [{ field: 'id', operator: 'near', value: 1 }, "Unsupported Kendo operator: near (field 'id')"],
+      [{ field: 'id', value: 1 }, "Kendo filter for field 'id' requires 'operator' to be a string"],
+      [{ operator: 'eq', value: 1 }, "Kendo filter requires 'field' to be a non-empty string"],
+      [{ field: 'id', operator: 'eq', value: 1, logic: 'or' }, "Kendo filter for field 'id' must not contain 'logic' or 'filters'"],
+      [{ logic: 'xor', filters: [] }, "Kendo composite filter requires 'logic' to be 'and' or 'or', got 'xor' (string)"],
+      [{ logic: 'and', filters: {} }, "Kendo composite filter requires 'filters' to be an array"],
+      [{ logic: 'and', filters: [null] }, 'Kendo filter must be an object, got null'],
+      [{ field: 'x', operator: 'eq', value: 1 }, "Field 'x' is not allowed"],
+      [deep(51), 'Maximum nesting depth of 50 exceeded'],
+    ]
+
+    it.each(UNCHANGED)('every other text of the adapter stays word for word: %j', (filter, text) => {
+      expect(() => adapter.deserialize(filter as KendoFilter, renamed)).toThrow(new ConditionInputError(text))
+    })
+
+    it('the texts for a typed field and for a limit stay word for word', () => {
+      const typed: IDeserializationOptions = { fields: ['id'], types: { id: 'integer' }, maxValues: 1 }
+      const read = (rest: object) => (): unknown => adapter.deserialize({ field: 'id', ...rest } as KendoFilter, typed)
+      expect(read({ operator: 'eq', value: 'x' })).toThrow(
+        new ConditionInputError(
+          "Kendo 'eq' filter for field 'id' requires a whole number from -2147483648 to 2147483647, also as text such as '15', got 'x' (string)"
+        )
+      )
+      expect(read({ operator: 'contains', value: '5' })).toThrow(
+        new ConditionInputError("Kendo 'contains' filter for field 'id' is for text, and the field has the type 'integer'")
+      )
+      expect(read({ operator: 'in', value: [1, 2] })).toThrow(
+        new ConditionInputError("Kendo filter has more than 1 values, a test without a value counted as one (field 'id')")
+      )
+    })
+
+    it('from() and the builder keep their own texts', () => {
+      expect(() => ConditionBuilder.from({ $and: [{ field: 'id', op: '$eq' }] } as Condition)).toThrow(
+        new ConditionInputError("condition.$and[0] (field 'id'): value is required for operator $eq")
+      )
+      expect(() => ConditionBuilder.from({ field: '$x', op: '$eq', value: 1 })).toThrow(
+        new ConditionInputError("condition (field '$x'): a field name must not start with '$', contain '*' or '?', or be '__proto__'")
+      )
+      expect(() => ConditionBuilder.create().where('id').gt(null as never)).toThrow(
+        new Error("condition (field 'id'): $gt requires a comparable value (string|number|Date)")
+      )
     })
   })
 

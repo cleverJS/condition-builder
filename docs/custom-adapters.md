@@ -184,7 +184,7 @@ The input of a deserializer comes from a client. [Filters from a client](client-
 
 Three limits of the example are worth knowing:
 
-- **`from()` names the field of the condition in its errors,** which is the name after the renaming. If the names behind your list must stay hidden, check the values before you rename. The Kendo adapter runs `validateCondition()` on a copy with the client's names first.
+- **`from()` names the field of the condition in its errors,** which is the name after the renaming, and a place inside the condition, such as `condition.$and[0]`. If the names behind your list must stay hidden, check the values before you rename. The Kendo adapter checks every test with the client's names first, and its messages name the place in the filter.
 - **A mistake in `fields`, in `types` or in `normalize` shows only when a name or a value is resolved.** An empty filter passes with a wrong list.
 - **It ignores `options.normalize`.** A caller that passes the option gets the values as the client sent them, and nothing reports it.
 

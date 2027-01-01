@@ -192,26 +192,34 @@ const VALUE_RULES: Array<{ ops: ReadonlySet<string>; valid: (value: unknown) => 
   { ops: BASIC_OPS, valid: isSimpleValue, requirement: 'a simple value (string|number|Date|boolean|null)' },
 ]
 
-export function validateOperatorValue(op: string, value: unknown, path: string, errorClass: ErrorClass = ConditionInputError): void {
+/** Where a test stands in the filter of a client, and the operator as the client wrote it: a filter has 'eq' where the condition has $eq. */
+export interface IFilterPlace {
+  path: string
+  operator: string
+}
+
+/** @param at - The start of the error text. For a filter of a client, an `IFilterPlace`: its error must not show the inside of a condition */
+export function validateOperatorValue(op: string, value: unknown, at: string | IFilterPlace, errorClass: ErrorClass = ConditionInputError): void {
+  const { path, operator } = typeof at === 'string' ? { path: at, operator: op } : at
   if (NULL_OPS.has(op)) {
     if (value !== undefined) {
-      throw new errorClass(`${path}: ${op} does not accept a value`)
+      throw new errorClass(`${path}: ${operator} does not accept a value`)
     }
     return
   }
 
   if (value === undefined) {
-    throw new errorClass(`${path}: value is required for operator ${op}`)
+    throw new errorClass(`${path}: value is required for operator ${operator}`)
   }
 
   const rule = VALUE_RULES.find(({ ops }) => ops.has(op))
   if (rule && !rule.valid(value)) {
-    throw new errorClass(`${path}: ${op} requires ${rule.requirement}`)
+    throw new errorClass(`${path}: ${operator} requires ${rule.requirement}`)
   }
 
   const unusable = (Array.isArray(value) ? (value as unknown[]) : [value]).find(isUnusableValue)
   if (unusable !== undefined) {
-    throw new errorClass(`${path}: ${op} requires finite numbers and valid dates, got ${String(unusable)}`)
+    throw new errorClass(`${path}: ${operator} requires finite numbers and valid dates, got ${String(unusable)}`)
   }
 }
 

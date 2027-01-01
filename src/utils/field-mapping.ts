@@ -249,8 +249,8 @@ function namesOf(item: unknown): Array<[name: string, target: unknown]> {
 }
 
 /**
- * A Map or a Promise is refused here: it has no entries of its own and would pass as an empty list. So would a list that
- * `anyCase()` of another copy of the package made, and one that stands inside a list.
+ * A Map or a Promise is refused here: it has no entries of its own and would pass as an empty list. A list that `anyCase()`
+ * made is refused for the same reason, where it stands inside a list or comes from another copy of the package.
  */
 function isMap(value: unknown): value is FieldNameMapping {
   return Object.prototype.toString.call(value) === '[object Object]'

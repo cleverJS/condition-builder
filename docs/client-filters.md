@@ -395,6 +395,18 @@ Only the reading of the request stands in the `try`. `serialize()` throws a `Con
 
 The message that `deserialize()` and `resolveField()` give names a field only as the client sent it, so you can pass it on. It repeats the client's field, operator and text. A text of more than 1000 characters is cut there, and the message then gives its full length. Escape the message where you show it as HTML. `ConditionInputError` extends `Error`, and its `name` is `'ConditionInputError'`.
 
+**The message speaks about the filter, in the words of the client.** It shows nothing of the condition that the filter becomes. Where it names a place, that is the place in the filter. A filter that is one test is `filter`. A test in the group of the filter is `filters[0]`, counted from 0, and a test in a group of that group is `filters[1].filters[0]`. A message with a place writes the operator as the client wrote it. A message that begins with `Kendo` writes it in small letters, also for `CONTAINS`:
+
+```text
+filter (field 'id'): value is required for operator 'eq'
+filters[0] (field 'age'): 'gt' requires a comparable value (string|number|Date)
+filters[1].filters[0] (field '$x'): a field name must not start with '$', contain '*' or '?', or be '__proto__'
+Kendo 'contains' filter for field 'name' requires a value (string|number|boolean)
+Field 'passwordHash' is not allowed
+```
+
+The last two messages name no place. `resolveField()` has no filter, so it writes `request` for the place: `request (field '$x'): a field name must not …`.
+
 Do not turn every error of this function into a 400. A forgotten list would then look like a mistake of the user, and nobody would repair it.
 
 The same holds for the condition that the function adds itself. `.where('tenantId').eq(tenantId)` is a call in your code, and every such call of the builder throws a plain `Error`, for example when `tenantId` is `undefined` or `null`. A missing tenant is a bug of the service. As a 400 it would look like a mistake of the user, nobody would search for it, and its text would show the client a name of your own. So what reads data throws `ConditionInputError`, and what you write in code throws `Error`.

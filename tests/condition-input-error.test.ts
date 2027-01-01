@@ -309,6 +309,8 @@ describe('a long text in an error', () => {
     ],
     ['Kendo: a field that is not in the list', (field) => kendo({ ...LEAF, field })],
     ['Kendo: the field of a wrong value', (field) => kendo({ ...LEAF, field, value: {} }, ANY_FIELD)],
+    ['Kendo: the field of a missing value', (field) => kendo({ field, operator: 'eq' }, ANY_FIELD)],
+    ['Kendo: a refused field', (text) => kendo({ ...LEAF, field: text.replace(/.$/, '*') }, ANY_FIELD)],
     ['Kendo: the field of a wrong text', (field) => kendo({ field, operator: 'contains' }, ANY_FIELD)],
     ['Kendo: the field of a text filter with NaN', (field) => kendo({ field, operator: 'contains', value: NaN }, ANY_FIELD)],
     ['Kendo: the field of a wrong list', (field) => kendo({ field, operator: 'in' }, ANY_FIELD)],
