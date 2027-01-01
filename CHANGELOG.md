@@ -10,11 +10,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [3.1.0] - Unreleased
 
-A client may write field names in any letter case, where the service allows it. Nothing in this version stops code that worked: it adds something, or it asks for less than 3.0.0 did.
+A client may write field names in any letter case, where the service allows it, and a service can bring a value of a filter into the form in which its column stores it. Nothing in this version stops code that worked: it adds something, or it asks for less than 3.0.0 did.
 
 ### Added
 
 - **`anyCase(fields)` marks a list of fields whose names a client may write in any letter case.** Before, the names were always compared exactly, so `fields: ['firstName']` refused `FirstName`, and a service with such clients kept a check of its own. Now `anyCase(['firstName', { EntryId: 'id' }])` takes `FIRSTNAME` and `entryid`. The condition gets the name as the list writes it: `firstName` and `id`. The marked list goes where a list goes: to `deserialize()`, `resolveField()` and `resolveValue()`, so one constant serves the filter and the sort. It is read and checked when `anyCase()` is called. A list that is not marked is compared exactly, as before. The type of a marked list, `AnyCaseFields`, is exported, and `AllowedFields` includes it. See [Take the names in any letter case](docs/client-filters.md#take-the-names-in-any-letter-case) and [ADR 0009](docs/adr/0009-a-mark-on-the-list-for-names-in-any-letter-case.md).
+- **`normalize` is an option of `deserialize()` that brings a value into the form in which its column stores it.** Before, no option changed a value: `email eq ' Ann@Example.com '` compared with that very text, and a service that stores addresses in lower case changed the filter itself before the call. Now `normalize: { email: (value) => value.trim().toLowerCase() }` gives `'ann@example.com'`. The function runs for `eq`, `neq` and each value of `in`, and only for a field without a type or with the type `'text'`. The key is the name in the condition, as in `types`. A wrong `normalize`, and a function that returns what is no text, throw a plain `Error`. `resolveValue()` does not run the function. The type of the map, `FieldNormalizers`, is exported. See [Bring a value into the form in which it is stored](docs/client-filters.md#bring-a-value-into-the-form-in-which-it-is-stored) and [ADR 0010](docs/adr/0010-a-function-brings-a-clients-value-into-its-stored-form.md).
 
 ### Changed
 

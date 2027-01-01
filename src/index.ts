@@ -37,6 +37,7 @@ export type {
   IDeserializationLimits,
   AllowedFields,
   FieldNameMapping,
+  FieldNormalizers,
   FieldType,
   FieldTypes,
 } from './adapters'

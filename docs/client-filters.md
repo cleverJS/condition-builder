@@ -17,6 +17,7 @@ The adapter reads the filter format of [Kendo UI](https://www.telerik.com/kendo-
 - [Take the names in any letter case](#take-the-names-in-any-letter-case)
 - [Check the field of a sort with the same list](#check-the-field-of-a-sort-with-the-same-list)
 - [Give a value its type](#give-a-value-its-type)
+- [Bring a value into the form in which it is stored](#bring-a-value-into-the-form-in-which-it-is-stored)
 - [Add the server's own condition](#add-the-servers-own-condition)
 - [Answer a bad filter with a 400](#answer-a-bad-filter-with-a-400)
 - [Limit the size of a filter](#limit-the-size-of-a-filter)
@@ -290,6 +291,39 @@ The library cannot notice two mistakes:
 
 Text in place of a number costs no speed on PostgreSQL, SQL Server and MySQL: an index on the column is used as before. On SQLite, a search without an index was slower with text.
 
+## Bring a value into the form in which it is stored
+
+A column can hold its values in one form, while a user types them in another. An e-mail address is stored in lower case and without spaces around it, and the user types ` Ann@Example.com `. A filter `eq` with that text finds nothing. The option `normalize` names a function for such a field. The function gets the value of the client and returns the form in which the column stores it:
+
+```typescript
+const condition = kendo
+  .deserialize(filter, {
+    fields: ['name', 'email'],
+    normalize: { email: (value) => value.trim().toLowerCase() },
+  })
+  .build()
+// email eq ' Ann@Example.com '   gives { field: 'email', op: '$eq', value: 'ann@example.com' }
+// email in ['A@b.c', ' d@e.f']   gives { field: 'email', op: '$in', value: ['a@b.c', 'd@e.f'] }
+// email contains 'Ann '          gives { field: 'email', op: '$ilike', value: '%Ann %' }: the function did not run
+```
+
+- **The key is the name that the condition gets,** as in `types`: `email`, also where the client sends `Mail` for it. With `'*'`, name such a field in the list and mark the list: `anyCase(['*', 'email'])`. It needs both. Without them `Email` reaches the condition as the client wrote it, and the function does not run for it. The library does not report that.
+- **The function runs for `eq`, `neq` and each value of `in`.** These three compare with a whole value, and only a whole value has a stored form. `contains`, `startswith`, `endswith` and their negations take a part of a value. Trimmed, a search for `ann ` would find other rows than the user asked for. `gt`, `gte`, `lt` and `lte` do not run the function either.
+- **It does not run for `null`.** `eq` with `null` stays `IS NULL`.
+- **The function takes a text and returns a text.** It gets the value as the condition would hold it without the function. So a number of the client comes as text: `15` as `'15'`.
+- **Only a field of text takes a function:** a field without a type, or with the type `'text'`.
+- **The function runs once for each value, and only after the whole filter was checked.** A filter with a wrong operator or a wrong value never reaches it. Write it without side effects all the same. A filter can still be refused after the function ran: for a field outside the list, and at the limit of 50 levels.
+- **`normalize` belongs to one call, as `fields` and `types` do.** The constructor of the adapter does not take it.
+
+A mistake here is a mistake in your code. It throws a plain `Error`:
+
+- **On every call, before the filter is read:** `normalize` is no plain object, an entry is no function, a key is a name that `fields` cannot give, or the field of an entry has another type than `'text'`. The rule for a key is the one of `types`, and the message says which name to write.
+- **When the function returns what is no text,** such as a number, `null` or a Promise. So the function cannot be `async`.
+
+An error that the function itself throws goes through as it is.
+
+`resolveValue()` does not run the function, because it does not know the operator. [What a deserializer must keep](custom-adapters.md#what-a-deserializer-must-keep) says what a deserializer of your own does in its place. [ADR 0010](adr/0010-a-function-brings-a-clients-value-into-its-stored-form.md) says why the option is a function, and why it has these limits.
+
 ## Add the server's own condition
 
 Add what the server demands after `deserialize()`, with `where()` on the builder that it returns:
@@ -357,7 +391,7 @@ Only the reading of the request stands in the `try`. `serialize()` throws a `Con
 | has a value that does not fit the type of its field, a text with the character NUL, or a text operator for a typed field | `ConditionInputError` |
 | is not an object, or its groups are built wrongly | `ConditionInputError` |
 | is larger than `maxDepth` or `maxValues` allow | `ConditionInputError` |
-| is fine, but `fields` or `types` is missing or wrong, `fieldMapping` is passed, or a limit is not a number in its range | `Error` |
+| is fine, but `fields`, `types` or `normalize` is missing or wrong, `fieldMapping` is passed, a limit is not a number in its range, or a function of `normalize` returns what is no text | `Error` |
 
 The message that `deserialize()` and `resolveField()` give names a field only as the client sent it, so you can pass it on. It repeats the client's field, operator and text. A text of more than 1000 characters is cut there, and the message then gives its full length. Escape the message where you show it as HTML. `ConditionInputError` extends `Error`, and its `name` is `'ConditionInputError'`.
 

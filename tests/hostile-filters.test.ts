@@ -1,7 +1,16 @@
 import { inspect } from 'node:util'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import { AllowedFields, anyCase, ConditionBuilder, ConditionInputError, EKendoOperator, KendoFilter, KendoFilterAdapter } from '../src'
+import {
+  AllowedFields,
+  anyCase,
+  ConditionBuilder,
+  ConditionInputError,
+  EKendoOperator,
+  FieldNormalizers,
+  KendoFilter,
+  KendoFilterAdapter,
+} from '../src'
 
 import { DATABASES, ILiveDatabase } from './support/databases'
 import { IRun, runsOn } from './support/runs'
@@ -31,14 +40,17 @@ const ODD_NAMES = [
 ]
 const ODD_OPERATORS = ['EQ', 'notin', 'constructor', '__proto__', '$or', '', null, 0, ['eq'], { toLowerCase: 'eq' }]
 
-const ODD_TESTS: any[] = [
-  ...ODD_NAMES.flatMap((field) =>
-    ['isnull', 'eq', 'in', 'contains'].map((operator) => ({ field, operator, value: operator === 'in' ? ['a'] : 'a' }))
-  ),
+const TESTS_WITH_ODD_VALUES: any[] = [
   ...[...ODD_VALUES, ...TEXTS.map((text) => JSON.stringify(text))].flatMap((value) =>
     ['eq', 'in', 'contains', 'startswith'].map((operator) => ({ field: 'name', operator, value: JSON.parse(value) }))
   ),
   ...TEXTS.map((text) => ({ field: 'name', operator: 'in', value: [text] })),
+]
+const ODD_TESTS: any[] = [
+  ...ODD_NAMES.flatMap((field) =>
+    ['isnull', 'eq', 'in', 'contains'].map((operator) => ({ field, operator, value: operator === 'in' ? ['a'] : 'a' }))
+  ),
+  ...TESTS_WITH_ODD_VALUES,
   ...ODD_OPERATORS.map((operator) => ({ field: 'name', operator, value: 'a' })),
   // A member that does not belong in a filter
   ...['"constructor":{"prototype":{"x":1}}', '"__proto__":{"x":1}'].map((member) => JSON.parse(`{"field":"name","operator":"isnull",${member}}`)),
@@ -120,8 +132,11 @@ const breaksAsName = (library: string, name: unknown): boolean =>
 /** SQL Server can report several errors for one query. Kysely then rejects with a list of them, Knex with an AggregateError. */
 const textOf = (reason: any): string => [reason, ...(reason.errors ?? [])].flat().map(String).join(' ')
 
-function conditionOf(filter: object, fields: AllowedFields, server = SERVERS[0]) {
-  const client = new KendoFilterAdapter().deserialize(Object.freeze(filter) as KendoFilter, { fields })
+/** A function of a service for a column of text. It is written for text, and throws a TypeError for anything else. */
+const STORED: FieldNormalizers = { name: (value) => value.trim().toLowerCase(), tenant: (value) => value.trim() }
+
+function conditionOf(filter: object, fields: AllowedFields, server = SERVERS[0], normalize?: FieldNormalizers) {
+  const client = new KendoFilterAdapter().deserialize(Object.freeze(filter) as KendoFilter, { fields, normalize })
   return server.add(client as ConditionBuilder).build()
 }
 
@@ -182,8 +197,8 @@ for (const { dialect, label, skipReason, create } of DATABASES) {
     })
 
     /** Runs a filter through every library. Throws when one finds a row that the server excludes. */
-    async function search(filter: object, fields: AllowedFields, server = SERVERS[0]): Promise<Found[]> {
-      const condition = conditionOf(filter, fields, server)
+    async function search(filter: object, fields: AllowedFields, server = SERVERS[0], normalize?: FieldNormalizers): Promise<Found[]> {
+      const condition = conditionOf(filter, fields, server, normalize)
       const answers = runs.map(({ library, find }) =>
         find(condition).then(
           (ids): Found => ({ library, ids }),
@@ -213,6 +228,20 @@ for (const { dialect, label, skipReason, create } of DATABASES) {
         }
       })
       expect(Object.keys(Object.prototype), 'the prototype was changed').toEqual([])
+    })
+
+    it('with a function of normalize, an odd value is refused or reaches the function as text, and finds no row that the server excludes', async () => {
+      const filters = PLACES.flatMap((place) => [...TESTS_WITH_ODD_VALUES, ...TESTS_ON_THE_SERVERS_COLUMN].map(place))
+      await checkAll(filters, async (filter) => {
+        // An error of another class would be the function with a value that is no text
+        const found = await search(filter, '*', SERVERS[0], STORED).catch((error) => {
+          if (error instanceof ConditionInputError) return []
+          throw error
+        })
+        for (const { library, error = '' } of found) {
+          if (BROKEN_QUERY.test(error)) throw new Error(`${library} gets a part of it as SQL: ${error}`)
+        }
+      })
     })
 
     it('a name in capitals, for a list in any letter case, finds the rows of the name in the list, through every library', async () => {

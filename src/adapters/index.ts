@@ -6,7 +6,7 @@ export {
   ISerializationOptions,
   FieldNameMapping,
 } from './interfaces/IConditionAdapter'
-export type { AllowedFields, FieldType, FieldTypes, IDeserializationLimits } from './interfaces/IConditionAdapter'
+export type { AllowedFields, FieldNormalizers, FieldType, FieldTypes, IDeserializationLimits } from './interfaces/IConditionAdapter'
 export { isConditionGroup, mapFieldName } from '../utils'
 export { IAdapterPlugin } from './interfaces/IAdapterPlugin'
 export { AdapterType } from './AdapterType'

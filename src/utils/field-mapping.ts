@@ -30,6 +30,8 @@ export function mapFieldName(fieldName: string, options?: ISerializationOptions)
 export interface IFieldList {
   /** The target of a name of the client, under the key that `keyOf()` makes of that name. */
   targets: ReadonlyMap<string, string>
+  /** The targets: every name that the list itself gives to a condition. */
+  inCondition: ReadonlySet<string>
   takesAny: boolean
   keyOf: (name: string) => string
 }
@@ -80,7 +82,8 @@ export function resolveField(name: string, fields: AllowedFields): string {
  * The value for the condition, for a deserializer of a service: a value of the client, read as the type that `types` gives
  * its field. Without a type, a number and a boolean become text. A list is read value by value.
  * A value of another type throws, and so does what is no single value: an object, a list in a list, NaN. `null` and
- * `undefined` come back as they are. The function does not know the operator: `true` becomes '1' also for `$gt`.
+ * `undefined` come back as they are. The function does not know the operator: `true` becomes '1' also for `$gt`, and no
+ * function of `normalize` runs.
  *
  * @example
  * resolveValue('EntryId', 15, { fields: [{ EntryId: 'id' }] }) // '15'
@@ -105,17 +108,23 @@ interface IFieldResolver {
   nameOf: (clientName: string) => string
   /** Never throws. A name that is not allowed has no type, and `nameOf()` refuses it. */
   typeOf: (clientName: string) => FieldType | undefined
+  /** The function that `normalize` has for the field, with the check of what it returns. Never throws, as `typeOf()`. */
+  normalizerOf: (clientName: string) => Normalizer | undefined
 }
 
-/** Reads `fields` and `types` at once, so that a mistake in them shows on the first call, whatever the client sent. */
+/** Takes a value that was read as text. What is no text comes back as it is. */
+type Normalizer = (value: unknown) => unknown
+
+/** Reads `fields`, `types` and `normalize` at once, so that a mistake in them shows on the first call, whatever the client sent. */
 export function fieldResolver(options: IDeserializationOptions | undefined): IFieldResolver {
-  const { fields, fieldMapping, types } = (options ?? {}) as { fields?: unknown; fieldMapping?: unknown; types?: unknown }
+  const { fields, fieldMapping, types, normalize } = (options ?? {}) as Partial<Record<keyof IDeserializationOptions | 'fieldMapping', unknown>>
   if (fieldMapping !== undefined) {
     throw new Error("deserialize() does not take 'fieldMapping'. Write { fields: <the map> }: the map is then also the list of allowed fields")
   }
 
   const list = AnyCaseFields.listOf(fields) ?? readFields(fields)
   const typeOfTarget = readTypes(types, list)
+  const normalizerOfTarget = readNormalizers(normalize, list, typeOfTarget)
   const targetOf = (clientName: string): string | undefined => list.targets.get(list.keyOf(clientName)) ?? (list.takesAny ? clientName : undefined)
 
   return {
@@ -128,6 +137,7 @@ export function fieldResolver(options: IDeserializationOptions | undefined): IFi
       return target
     },
     typeOf: (clientName) => typeOfTarget.get(targetOf(clientName) ?? ''),
+    normalizerOf: (clientName) => normalizerOfTarget.get(targetOf(clientName) ?? ''),
   }
 }
 
@@ -145,32 +155,74 @@ function readFields(fields: unknown, keyOf: IFieldList['keyOf'] = (name) => name
     read.set(keyOf(name), [first, target])
   }
   const targets = new Map([...read].map(([key, [, target]]) => [key, target]))
-  return { targets, takesAny: items.includes('*'), keyOf }
+  return { targets, inCondition: new Set(targets.values()), takesAny: items.includes('*'), keyOf }
 }
 
 /**
- * A name that `fields` cannot give is a mistake: the field that was meant would have no type, without a sign. With `'*'`
- * only the client's name of a renamed field is known to be one, in the letter case in which the list takes it.
+ * For a key of `types` and of `normalize`. A name that `fields` cannot give is a mistake: the field that was meant would
+ * have no entry, without a sign. With `'*'` only the client's name of a renamed field is known to be one, in the letter
+ * case in which the list takes it.
+ * @param entry - What the option holds for a name: 'type' or 'function'
  */
-function readTypes(types: unknown, { targets, takesAny, keyOf }: IFieldList): ReadonlyMap<string, FieldType> {
+function requireNameInCondition(option: string, entry: string, name: string, { targets, inCondition, takesAny, keyOf }: IFieldList): void {
+  const target = targets.get(keyOf(name))
+  if (!inCondition.has(name) && (target !== undefined || !takesAny)) {
+    const hint = target === undefined ? "which 'fields' does not hold" : `which the condition calls '${target}'. Write the ${entry} for '${target}'`
+    throw new Error(`'${option}' names '${name}', ${hint}`)
+  }
+}
+
+function readTypes(types: unknown, list: IFieldList): ReadonlyMap<string, FieldType> {
   if (types === undefined) {
     return new Map()
   }
   if (!isMap(types)) {
     throw new Error(`'types' must be a map { name: type }, got ${describe(types)}`)
   }
-  const names = new Set(targets.values())
   for (const [name, type] of Object.entries(types as Record<string, unknown>)) {
     if (!FIELD_TYPES.includes(type)) {
       throw new Error(`'types' gives '${name}' the type ${describe(type)}. It must be one of ${FIELD_TYPES.join(', ')}`)
     }
-    const target = targets.get(keyOf(name))
-    if (!names.has(name) && (target !== undefined || !takesAny)) {
-      const hint = target === undefined ? "which 'fields' does not hold" : `which the condition calls '${target}'. Write the type for '${target}'`
-      throw new Error(`'types' names '${name}', ${hint}`)
-    }
+    requireNameInCondition('types', 'type', name, list)
   }
   return new Map(Object.entries(types as FieldTypes))
+}
+
+function readNormalizers(normalize: unknown, list: IFieldList, types: ReadonlyMap<string, FieldType>): ReadonlyMap<string, Normalizer> {
+  if (normalize === undefined) {
+    return new Map()
+  }
+  if (!isMap(normalize)) {
+    throw new Error(`'normalize' must be a map { name: function }, got ${describe(normalize)}`)
+  }
+  const normalizers = new Map<string, Normalizer>()
+  for (const [name, toStored] of Object.entries(normalize as Record<string, unknown>)) {
+    if (typeof toStored !== 'function') {
+      throw new Error(`'normalize' gives '${name}' ${describe(toStored)}. It must be a function that takes a text and returns a text`)
+    }
+    requireNameInCondition('normalize', 'function', name, list)
+    const type = types.get(name) ?? 'text'
+    if (type !== 'text') {
+      throw new Error(`'normalize' names '${name}', which has the type '${type}'. Only a field without a type, or with 'text', takes a function`)
+    }
+    normalizers.set(name, checkedNormalizer(name, toStored as (text: string) => unknown))
+  }
+  return normalizers
+}
+
+function checkedNormalizer(name: string, toStored: (text: string) => unknown): Normalizer {
+  return (value) => {
+    // A client sends JSON, so only a filter that the service built itself brings a Date here. The function is written for text
+    if (typeof value !== 'string') {
+      return value
+    }
+    const stored = toStored(value)
+    if (typeof stored !== 'string') {
+      // The service wrote the function, so this is no fault of the client's data
+      throw new Error(`'normalize' for '${name}' must return a text, got ${describe(stored)}`)
+    }
+    return stored
+  }
 }
 
 function listItems(fields: unknown): unknown[] {

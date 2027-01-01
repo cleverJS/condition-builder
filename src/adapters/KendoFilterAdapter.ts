@@ -94,6 +94,7 @@ type KendoConverter = (field: string, value: unknown, read: ReadValue) => Condit
 interface IReading {
   nameOf: (clientName: string) => string
   typeOf: (clientName: string) => FieldType | undefined
+  normalizerOf: (clientName: string) => ReadValue | undefined
   maxDepth: number
   maxValues: number
   valuesLeft: number
@@ -126,14 +127,21 @@ const TEXT_OPERATORS: ReadonlySet<string> = new Set<KendoOperator>([
   'isnotnullorempty',
 ])
 
-function valueReader(operator: string, field: string, type: FieldType | undefined): ReadValue {
+/**
+ * They compare with a whole value, and only a whole value has a form in which it is stored. `contains` takes a part of one:
+ * trimmed, 'ann ' would find other rows.
+ */
+const EXACT_OPERATORS: ReadonlySet<string> = new Set<KendoOperator>(['eq', 'neq', 'in'])
+
+function valueReader(operator: string, field: string, type: FieldType | undefined, normalize?: ReadValue): ReadValue {
   const place = `Kendo '${operator}' filter for field ${quote(field)}`
   if (type !== undefined && type !== 'text' && TEXT_OPERATORS.has(operator)) {
     throw new ConditionInputError(`${place} is for text, and the field has the type '${type}'`)
   }
   // `gt` and its kin take no boolean. As the text '1' it would get past the check of the condition
   const takesBoolean = operator === 'eq' || operator === 'neq'
-  return (value) => (typeof value === 'boolean' && !takesBoolean ? value : readClientValue(type, value, place))
+  const read: ReadValue = (value) => (typeof value === 'boolean' && !takesBoolean ? value : readClientValue(type, value, place))
+  return normalize && EXACT_OPERATORS.has(operator) ? (value) => normalize(read(value)) : read
 }
 
 const KENDO_CONVERTERS: Record<string, KendoConverter> = {
@@ -235,14 +243,15 @@ export class KendoFilterAdapter implements IConditionDeserializer<KendoFilter> {
    * @param options - The fields that the client may send, their types, and the limits for its filter
    */
   public deserialize(filter: KendoFilter, options: IDeserializationOptions): ConditionBuilder {
-    const { nameOf: resolve, typeOf } = fieldResolver(options)
+    const { nameOf, typeOf, normalizerOf } = fieldResolver(options)
     const { maxDepth, maxValues } = readLimits(options, this.#limits)
-    const read = (nameOf: IReading['nameOf']): Condition =>
-      this.#convert(filter, { nameOf, typeOf, maxDepth, maxValues, valuesLeft: maxValues }, maxDepth)
+    const read = (names: Pick<IReading, 'nameOf' | 'normalizerOf'>): Condition =>
+      this.#convert(filter, { ...names, typeOf, maxDepth, maxValues, valuesLeft: maxValues }, maxDepth)
 
-    // An error of this check names the field as the client sent it. After the renaming it would show an internal name
-    validateCondition(read((clientName) => clientName))
-    return ConditionBuilder.from(read(resolve))
+    // An error of this check names the field as the client sent it. After the renaming it would show an internal name.
+    // No function of `normalize` runs here: it is code of the service, for each value once, and only of a filter that passed
+    validateCondition(read({ nameOf: (clientName) => clientName, normalizerOf: () => undefined }))
+    return ConditionBuilder.from(read({ nameOf, normalizerOf }))
   }
 
   #convert(filter: KendoFilter | null, reading: IReading, levelsLeft: number): Condition {
@@ -293,7 +302,7 @@ export class KendoFilterAdapter implements IConditionDeserializer<KendoFilter> {
       throw new ConditionInputError(`Unsupported Kendo operator: ${quote(filter.operator, '')} (field ${quote(filter.field)})`)
     }
 
-    const read = valueReader(operator, filter.field, reading.typeOf(filter.field))
+    const read = valueReader(operator, filter.field, reading.typeOf(filter.field), reading.normalizerOf(filter.field))
     const condition = KENDO_CONVERTERS[operator](reading.nameOf(filter.field), filter.value, read)
     reading.valuesLeft -= countValues(condition)
     if (reading.valuesLeft < 0) {
