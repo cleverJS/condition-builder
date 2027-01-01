@@ -14,6 +14,7 @@ The adapter reads the filter format of [Kendo UI](https://www.telerik.com/kendo-
 
 - [The call](#the-call)
 - [Say which fields a client may use](#say-which-fields-a-client-may-use)
+- [Take the names in any letter case](#take-the-names-in-any-letter-case)
 - [Check the field of a sort with the same list](#check-the-field-of-a-sort-with-the-same-list)
 - [Give a value its type](#give-a-value-its-type)
 - [Add the server's own condition](#add-the-servers-own-condition)
@@ -67,9 +68,10 @@ The sections below explain each part of this function.
 | `new Set(['name', 'status'])` | `name` and `status` |
 | `['*', { EntryId: 'id' }]` | any name. `EntryId` becomes `id`, the others stay as they are |
 | `'*'` | any name |
+| `anyCase(['name', { EntryId: 'id' }])` | `name` and `EntryId`, in any letter case. `NAME` becomes `name`, and `entryid` becomes `id` |
 
 - **The names in the list are the names that the client sends.** With `{ EntryId: 'id' }` the client sends `EntryId`. It may not send `id`, unless the list names `id` too: `['id', { EntryId: 'id' }]`.
-- **The names are compared exactly,** letter case included.
+- **The names are compared exactly,** letter case included. [`anyCase()`](#take-the-names-in-any-letter-case) marks a list whose names are compared without regard to letter case.
 - **A field that is not allowed throws a `ConditionInputError`.** Its message names the field as the client sent it. It does not show the list, and it never shows the name on the right side of a map.
 - **An empty list allows no field.** A filter without tests, such as `{ logic: 'and', filters: [] }`, still passes.
 - **The list belongs to one call.** A route for administrators passes a longer list than a route for everybody.
@@ -96,7 +98,33 @@ Do not build the list from the request, for example from the columns that the cl
 
 - **A value is not compared with the column,** unless you name the type of the field. Without a type, a filter `EntryId eq 'abc'` passes, and the database decides what happens. PostgreSQL and SQL Server refuse the query, which reaches the client as a 500. MySQL reads such a text as 0 and selects the rows with 0. `isempty` compares with the empty text, which SQL Server and MySQL read as 0. [Give a value its type](#give-a-value-its-type) turns these into a 400.
 - **Rows are not limited.** A client may filter by `status` and still must see only its own rows. That is the job of [the server's own condition](#add-the-servers-own-condition).
-- **The sort and the columns of the response are other parts of the request.** For the sort, see the next section.
+- **The sort and the columns of the response are other parts of the request.** For the sort, see [Check the field of a sort with the same list](#check-the-field-of-a-sort-with-the-same-list).
+
+## Take the names in any letter case
+
+One client sends `firstName`, and another one `FirstName`. `anyCase()` marks a list. The names of a marked list are compared without regard to letter case:
+
+```typescript
+import { anyCase } from '@cleverjs/condition-builder'
+
+const PERSON_FIELDS = anyCase(['firstName', 'status', { EntryId: 'id' }])
+
+const condition = kendo.deserialize(filter, { fields: PERSON_FIELDS }).build()
+// FIRSTNAME eq 'Ann'   gives { field: 'firstName', op: '$eq', value: 'Ann' }
+// entryid eq 7         gives { field: 'id', op: '$eq', value: '7' }
+// lastName eq 'Lee'    throws a ConditionInputError: Field 'lastName' is not allowed
+```
+
+- **The condition gets the name as the list writes it,** and never as the client wrote it. That is `firstName` for `FIRSTNAME`, and the right side of a map for a renamed field. So the query has one spelling, whatever the client sent.
+- **`anyCase()` takes every form that `fields` takes:** a list, a map, a `Set`, and a list with `'*'`. With `'*'`, a name that the list does not hold in any letter case passes as the client sent it.
+- **One marked list serves the filter and the sort.** `deserialize()`, `resolveField()` and `resolveValue()` read the mark from the list. Give all of them the same constant, and they cannot disagree about a name. A helper of your own that passes `fields` on needs no change.
+- **The list is read and checked when `anyCase()` is called.** A mistake in it throws a plain `Error` there, with the rules of the section above. For a constant of a module that is the start of the service, and not the first request. A later change of the list that you passed in has no effect.
+- **Two names that differ only in letter case must have one target.** `anyCase(['id', { ID: 'id' }])` is accepted. `anyCase(['firstName', 'FirstName'])` throws, and the message names both spellings: a plain name is its own target, so these are two targets.
+- **A key of `types` stays the exact name in the condition:** `{ firstName: 'text' }` for the list above. The key `firstname` throws, and the message says which name to write. With `'*'`, a name that the list does not hold reaches the condition in the letter case of the client, so a type fits only one spelling of it. Put a field that needs a type into the list.
+- **An error names the field as the client wrote it.**
+- **A marked list is one value.** It cannot stand inside another list, and it cannot be spread into one. To add names, keep the plain names in a constant and mark each list: `anyCase([...PERSON_NAMES, 'lastLogin'])`.
+
+[ADR 0009](adr/0009-a-mark-on-the-list-for-names-in-any-letter-case.md) says why this is a mark on the list and not an option of `deserialize()`.
 
 ## Check the field of a sort with the same list
 
@@ -115,6 +143,15 @@ A field that may be sorted but not filtered is added for this call only:
 
 ```typescript
 const column = resolveField(sort.field, [...USER_FIELDS, 'lastLogin'])
+```
+
+A list that [`anyCase()`](#take-the-names-in-any-letter-case) marked cannot be spread. Spread the plain names, and mark the longer list:
+
+```typescript
+const PERSON_NAMES = ['firstName', 'status', { EntryId: 'id' }]
+
+const column = resolveField(sort.field, anyCase([...PERSON_NAMES, 'lastLogin']))
+// 'LASTLOGIN' gives 'lastLogin', and 'ENTRYID' gives 'id'
 ```
 
 ## Give a value its type

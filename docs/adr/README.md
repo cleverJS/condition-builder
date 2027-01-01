@@ -14,6 +14,7 @@ Each file here (an ADR, architecture decision record) explains one decision abou
 | [0006](0006-the-server-chooses-the-type-of-a-clients-value.md) | The server chooses the type of a client's value: text without a word from the service, and the type that `types` names |
 | [0007](0007-one-limit-for-the-size-of-a-filter.md) | One limit bounds the size of a client's filter on every database, and on SQL Server each of its values costs one parameter |
 | [0008](0008-mysql2-is-no-peer-package.md) | `mysql2` is no peer package: the version that a service needs stands in the documents |
+| [0009](0009-a-mark-on-the-list-for-names-in-any-letter-case.md) | `anyCase()` marks a list of fields whose names a client may write in any letter case, and there is no option for it |
 
 ## Conventions
 

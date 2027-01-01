@@ -116,7 +116,7 @@ The Kysely and MikroORM adapters cannot notice a wrong name. Add [one test on th
 > Do not write `fields: '*'` in a function that all routes share. `'*'` allows any field. The code compiles, the tests stay green, and every route stays as open as it was in 2.x.
 
 - **The keys of a map are the names that the client sends.** With `{ EntryId: 'id' }` a client may send `EntryId`. In 2.x it could also send `id`, because unknown names passed through. Now `id` is refused, unless you list it: `['id', { EntryId: 'id' }]`.
-- **The names are compared exactly.** A client that sends `Status` for `status` gets an error now. In 2.x the name went to the database as it came.
+- **The names are compared exactly.** A client that sends `Status` for `status` gets an error now. In 2.x the name went to the database as it came. From 3.1.0 on, [`anyCase()`](client-filters.md#take-the-names-in-any-letter-case) marks a list whose names a client may write in any letter case.
 - **A condition of the server no longer belongs into the filter.** Some code puts an item of its own, such as the customer of the caller, into the client's filter before `deserialize()`. That field would now have to be in the list, where the client can use it too. Add the condition afterwards: `kendo.deserialize(filter, { fields }).where('tenantId').eq(tenantId)`.
 - **Check the field of a sort with the same list.** `resolveField(sort.field, fields)` is new for this. It returns the name for the query, or throws.
 

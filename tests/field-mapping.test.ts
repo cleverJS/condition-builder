@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import { anyCase } from '../src'
 import { KendoFilterAdapter } from '../src/adapters'
 import type { FieldNameMapping } from '../src/adapters'
 
@@ -80,6 +81,28 @@ describe('Field Name Mapping', () => {
           { field: 'emailAddress', op: '$ilike', value: '%example.com%' },
         ],
       })
+    })
+
+    it('maps field names that a client writes in another letter case, when anyCase() made the list', () => {
+      const kendoFilter = {
+        logic: 'and' as const,
+        filters: [
+          { field: 'USER_ID', operator: 'eq' as const, value: 123 },
+          { field: 'Status', operator: 'eq' as const, value: 'active' },
+        ],
+      }
+      const fields = anyCase(['status', { user_id: 'userId' }])
+
+      const result = adapter.deserialize(kendoFilter, { fields, types: { userId: 'number' } }).build()
+
+      expect(result).toEqual({
+        $and: [
+          { field: 'userId', op: '$eq', value: 123 },
+          { field: 'status', op: '$eq', value: 'active' },
+        ],
+      })
+      // The same names, compared exactly
+      expect(() => adapter.deserialize(kendoFilter, { fields: ['status', { user_id: 'userId' }] })).toThrow("Field 'USER_ID' is not allowed")
     })
 
     it('keeps unmapped field names as-is', () => {

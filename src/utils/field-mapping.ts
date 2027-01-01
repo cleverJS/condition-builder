@@ -26,6 +26,45 @@ export function mapFieldName(fieldName: string, options?: ISerializationOptions)
   return fieldName
 }
 
+/** What `fields` holds, read once. */
+export interface IFieldList {
+  /** The target of a name of the client, under the key that `keyOf()` makes of that name. */
+  targets: ReadonlyMap<string, string>
+  takesAny: boolean
+  keyOf: (name: string) => string
+}
+
+/** What `anyCase()` returns. It holds the list as it was when the function read it. */
+export class AnyCaseFields {
+  // Object.prototype.toString() then does not answer '[object Object]'. Another copy of the package cannot look into this
+  // object, and would read it as a map without entries: a list that allows no field
+  public readonly [Symbol.toStringTag] = 'AnyCaseFields'
+  readonly #list: IFieldList
+
+  public constructor(list: IFieldList) {
+    this.#list = list
+  }
+
+  public static listOf(fields: unknown): IFieldList | undefined {
+    return typeof fields === 'object' && fields !== null && #list in fields ? fields.#list : undefined
+  }
+}
+
+/**
+ * Marks a list of fields, so that a client may write its names in any letter case. The condition gets the target as the list
+ * writes it: for a plain name, the spelling of the list. The list is read and checked here, and a later change of it has no
+ * effect. With `'*'` in the list, a name that the list does not hold in any letter case passes as the client sent it.
+ *
+ * @example
+ * const USER_FIELDS = anyCase(['firstName', { EntryId: 'id' }])
+ * resolveField('FIRSTNAME', USER_FIELDS) // 'firstName'
+ * resolveField('entryid', USER_FIELDS) // 'id'
+ */
+export function anyCase(fields: Exclude<AllowedFields, AnyCaseFields>): AnyCaseFields {
+  // Not toLocaleLowerCase(): a name must mean the same under every locale of a server
+  return new AnyCaseFields(readFields(fields, (name) => name.toLowerCase()))
+}
+
 /**
  * The check of a name that deserialize() makes, for a name that comes in another part of a request, such as the field of a sort.
  * Returns the name for the query.
@@ -75,20 +114,9 @@ export function fieldResolver(options: IDeserializationOptions | undefined): IFi
     throw new Error("deserialize() does not take 'fieldMapping'. Write { fields: <the map> }: the map is then also the list of allowed fields")
   }
 
-  const items = listItems(fields)
-  const targets = new Map<string, string>()
-  for (const [name, target] of items.filter((item) => item !== '*').flatMap(namesOf)) {
-    validateFieldName(name, "'fields'", Error)
-    validateFieldName(target, `'fields', target of '${name}'`, Error)
-    if ((targets.get(name) ?? target) !== target) {
-      throw new Error(`'fields' has two different targets for '${name}'`)
-    }
-    targets.set(name, target)
-  }
-
-  const takesAny = items.includes('*')
-  const typeOfTarget = readTypes(types, targets, takesAny)
-  const targetOf = (clientName: string): string | undefined => targets.get(clientName) ?? (takesAny ? clientName : undefined)
+  const list = AnyCaseFields.listOf(fields) ?? readFields(fields)
+  const typeOfTarget = readTypes(types, list)
+  const targetOf = (clientName: string): string | undefined => list.targets.get(list.keyOf(clientName)) ?? (list.takesAny ? clientName : undefined)
 
   return {
     nameOf: (clientName) => {
@@ -103,11 +131,28 @@ export function fieldResolver(options: IDeserializationOptions | undefined): IFi
   }
 }
 
+function readFields(fields: unknown, keyOf: IFieldList['keyOf'] = (name) => name): IFieldList {
+  const items = listItems(fields)
+  const read = new Map<string, [name: string, target: string]>()
+  for (const [name, target] of items.filter((item) => item !== '*').flatMap(namesOf)) {
+    validateFieldName(name, "'fields'", Error)
+    validateFieldName(target, `'fields', target of '${name}'`, Error)
+    const [first, firstTarget] = read.get(keyOf(name)) ?? [name, target]
+    if (firstTarget !== target) {
+      const names = first === name ? `'${name}'` : `'${first}' and '${name}', which differ only in letter case`
+      throw new Error(`'fields' has two different targets for ${names}`)
+    }
+    read.set(keyOf(name), [first, target])
+  }
+  const targets = new Map([...read].map(([key, [, target]]) => [key, target]))
+  return { targets, takesAny: items.includes('*'), keyOf }
+}
+
 /**
  * A name that `fields` cannot give is a mistake: the field that was meant would have no type, without a sign. With `'*'`
- * only the client's name of a renamed field is known to be one.
+ * only the client's name of a renamed field is known to be one, in the letter case in which the list takes it.
  */
-function readTypes(types: unknown, targets: ReadonlyMap<string, string>, takesAny: boolean): ReadonlyMap<string, FieldType> {
+function readTypes(types: unknown, { targets, takesAny, keyOf }: IFieldList): ReadonlyMap<string, FieldType> {
   if (types === undefined) {
     return new Map()
   }
@@ -119,7 +164,7 @@ function readTypes(types: unknown, targets: ReadonlyMap<string, string>, takesAn
     if (!FIELD_TYPES.includes(type)) {
       throw new Error(`'types' gives '${name}' the type ${describe(type)}. It must be one of ${FIELD_TYPES.join(', ')}`)
     }
-    const target = targets.get(name)
+    const target = targets.get(keyOf(name))
     if (!names.has(name) && (target !== undefined || !takesAny)) {
       const hint = target === undefined ? "which 'fields' does not hold" : `which the condition calls '${target}'. Write the type for '${target}'`
       throw new Error(`'types' names '${name}', ${hint}`)
@@ -151,7 +196,10 @@ function namesOf(item: unknown): Array<[name: string, target: unknown]> {
   throw new Error(`'fields' takes names and maps { name: target }, got ${describe(item)}`)
 }
 
-/** A Map or a Promise is refused here: it has no entries of its own and would pass as an empty list. */
+/**
+ * A Map or a Promise is refused here: it has no entries of its own and would pass as an empty list. So would a list that
+ * `anyCase()` of another copy of the package made, and one that stands inside a list.
+ */
 function isMap(value: unknown): value is FieldNameMapping {
   return Object.prototype.toString.call(value) === '[object Object]'
 }

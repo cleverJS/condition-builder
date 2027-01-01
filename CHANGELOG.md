@@ -10,7 +10,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [3.1.0] - Unreleased
 
-Nothing in this version stops code that worked: it asks for less than 3.0.0 did.
+A client may write field names in any letter case, where the service allows it. Nothing in this version stops code that worked: it adds something, or it asks for less than 3.0.0 did.
+
+### Added
+
+- **`anyCase(fields)` marks a list of fields whose names a client may write in any letter case.** Before, the names were always compared exactly, so `fields: ['firstName']` refused `FirstName`, and a service with such clients kept a check of its own. Now `anyCase(['firstName', { EntryId: 'id' }])` takes `FIRSTNAME` and `entryid`. The condition gets the name as the list writes it: `firstName` and `id`. The marked list goes where a list goes: to `deserialize()`, `resolveField()` and `resolveValue()`, so one constant serves the filter and the sort. It is read and checked when `anyCase()` is called. A list that is not marked is compared exactly, as before. The type of a marked list, `AnyCaseFields`, is exported, and `AllowedFields` includes it. See [Take the names in any letter case](docs/client-filters.md#take-the-names-in-any-letter-case) and [ADR 0009](docs/adr/0009-a-mark-on-the-list-for-names-in-any-letter-case.md).
 
 ### Changed
 

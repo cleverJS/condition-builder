@@ -52,7 +52,8 @@ holds what a change of the code must keep.
 - `fieldResolver()` serves `deserialize()`: a name that is not in `fields` throws. `resolveField()` is the same code for
   one name. Do not give `fields` a default, and do not add a way to pass names around it
   (`docs/adr/0004-deserialize-demands-the-list-of-fields.md`).
-- `fieldResolver()` reads the whole list before the first name, so that a mistake in the list shows on the first call.
+- The whole list is read before the first name, so that a mistake in it shows at once: by `fieldResolver()`, or by
+  `anyCase()`, which keeps lower-case keys. Look a name up through `keyOf()` of the list, also a key of `types`.
 
 ## Two kinds of error
 

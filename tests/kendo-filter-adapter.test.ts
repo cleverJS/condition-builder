@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
-import { Condition, ConditionInputError, IDeserializationLimits, resolveField } from '../src'
+import { anyCase, Condition, ConditionInputError, IDeserializationLimits, resolveField } from '../src'
 import {
   AdapterType,
   AllowedFields,
@@ -408,6 +408,53 @@ describe('KendoFilterAdapter', () => {
         refused: [],
       },
       { form: "'*' in a Set", fields: new Set(['name', '*']), accepted: unchanged(['name', 'password_hash']), refused: [] },
+      {
+        form: 'a list in any letter case',
+        fields: anyCase(['firstName', 'status', { EntryId: 'id' }]),
+        accepted: [
+          ['firstName', 'firstName'],
+          ['FIRSTNAME', 'firstName'],
+          ['firstname', 'firstName'],
+          ['Status', 'status'],
+          ['EntryId', 'id'],
+          ['ENTRYID', 'id'],
+        ],
+        refused: ['id', 'ID', 'first_name', 'firstName ', ...PROTOTYPE],
+      },
+      {
+        form: 'a map in any letter case, with a name of the prototype',
+        fields: anyCase({ Constructor: 'ctor', EntryId: 'id' }),
+        accepted: [
+          ['constructor', 'ctor'],
+          ['CONSTRUCTOR', 'ctor'],
+          ['entryId', 'id'],
+        ],
+        refused: ['ctor', 'CTOR', 'id', 'toString'],
+      },
+      {
+        form: 'a Set in any letter case',
+        fields: anyCase(new Set(['Name'])),
+        accepted: [
+          ['name', 'Name'],
+          ['NAME', 'Name'],
+        ],
+        refused: ['id', 'size'],
+      },
+      {
+        form: 'two spellings of one name with one target, in any letter case',
+        fields: anyCase(['id', { ID: 'id', Id: 'id' }]),
+        accepted: [
+          ['iD', 'id'],
+          ['ID', 'id'],
+        ],
+        refused: ['name'],
+      },
+      {
+        form: "'*' in a list in any letter case",
+        fields: anyCase(['*', 'firstName', { EntryId: 'id' }]),
+        accepted: [['FIRSTNAME', 'firstName'], ['entryID', 'id'], ...unchanged(['ID', 'Password_Hash', ...PROTOTYPE])],
+        refused: [],
+      },
     ]
 
     const leaf = (field: string): KendoFilter => ({ field, operator: 'eq', value: 1 })
@@ -501,6 +548,83 @@ describe('KendoFilterAdapter', () => {
     it.each(MISTAKES.filter(([, message]) => message !== RENAME_THE_OPTION))('and in resolveField(): %o', (options, message) => {
       const { fields } = (options ?? {}) as IDeserializationOptions
       expect(() => resolveField('name', fields)).toThrow(expect.objectContaining({ name: 'Error', message: expect.stringContaining(message) }))
+    })
+
+    describe('anyCase(): a list whose names a client may write in any letter case', () => {
+      it('reads the list when it is called, so a later change of the list has no effect', () => {
+        const renames: Record<string, string> = { EntryId: 'id' }
+        const list = ['name', renames]
+        const marked = anyCase(list)
+        list.push('secret')
+        renames.EntryId = 'secret'
+        renames.Other = 'secret'
+
+        expect([resolveField('NAME', marked), resolveField('entryid', marked)]).toEqual(['name', 'id'])
+        for (const name of ['secret', 'Other']) {
+          expect(() => resolveField(name, marked)).toThrow(new ConditionInputError(`Field '${name}' is not allowed`))
+        }
+      })
+
+      it.each(MISTAKES.filter(([, message]) => message !== RENAME_THE_OPTION))('checks the whole list at once, as a plain list is checked: %o', (options, message) => {
+        const { fields } = (options ?? {}) as IDeserializationOptions
+        expect(() => anyCase(fields as never)).toThrow(expect.objectContaining({ name: 'Error', message: expect.stringContaining(message) }))
+      })
+
+      it.each<[fields: Array<string | Record<string, string>>, first: string, second: string]>([
+        [['Name', { name: 'n' }], 'Name', 'name'],
+        [['firstName', 'FirstName'], 'firstName', 'FirstName'],
+        [[{ EntryId: 'id' }, { ENTRYID: 'entry_id' }], 'EntryId', 'ENTRYID'],
+        [['id', { ID: 'id' }, { Id: 'other' }], 'id', 'Id'],
+      ])('two names that differ only in letter case, with two targets, are a mistake: %j', (fields, first, second) => {
+        expect(() => anyCase(fields)).toThrow(
+          new Error(`'fields' has two different targets for '${first}' and '${second}', which differ only in letter case`)
+        )
+        // Compared exactly, they are two names
+        expect(() => resolveField('other', fields)).toThrow(new ConditionInputError("Field 'other' is not allowed"))
+      })
+
+      it('an error names the field as the client wrote it, not as the list writes it', () => {
+        const fields = anyCase(['firstName', { EntryId: 'internal_id' }])
+        const BAD: Array<[field: string, rest: object]> = [
+          ['FIRSTNAME', { operator: 'contains', value: null }],
+          ['entryid', { operator: 'in', value: 5 }],
+          ['ENTRYID', { operator: 'gt', value: null }],
+        ]
+        for (const [field, rest] of BAD) {
+          const run = (): unknown => adapter.deserialize({ field, ...rest } as KendoFilter, { fields })
+          expect(run).toThrow(new RegExp(`^(?!.*(firstName|EntryId|internal_id)).*field '${field}'`))
+        }
+      })
+
+      it('a marked list is no item of a list, is marked once, and cannot be spread', () => {
+        const marked = anyCase(['name'])
+        const noList = expect.objectContaining({ name: 'Error', message: expect.stringContaining(NEEDS_FIELDS) })
+        expect(() => resolveField('name', ['id', marked as never])).toThrow(new Error("'fields' takes names and maps { name: target }, got an object"))
+        expect(() => anyCase(marked as never)).toThrow(noList)
+        expect(() => resolveField('name', { ...marked } as never)).toThrow(noList)
+      })
+
+      it('a list that another copy of the package marked is a mistake, and no empty list', async () => {
+        vi.resetModules()
+        const other = await import('../src')
+        expect(other.anyCase).not.toBe(anyCase)
+        const marked = other.anyCase(['name'])
+
+        expect(other.resolveField('NAME', marked)).toBe('name')
+        for (const run of [() => resolveField('name', marked), () => adapter.deserialize(and(), { fields: marked })]) {
+          expect(run).toThrow(expect.objectContaining({ name: 'Error', message: expect.stringContaining(NEEDS_FIELDS) }))
+        }
+      })
+
+      it('the compiler takes a marked list where a list is taken, and nowhere else', () => {
+        const marked: AllowedFields = anyCase(['name'])
+        expect(adapter.deserialize(leaf('NAME'), { fields: marked }).build()).toEqual({ field: 'name', op: '$eq', value: '1' })
+        // @ts-expect-error -- a marked list is no item of a list
+        const inside: AllowedFields = ['id', marked]
+        expect(() => resolveField('name', inside)).toThrow(ONE_ITEM)
+        // @ts-expect-error -- and it is marked once
+        expect(() => anyCase(marked)).toThrow(NEEDS_FIELDS)
+      })
     })
 
     it('a call without the list does not compile, through the class and through the interface', () => {

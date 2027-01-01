@@ -1,7 +1,7 @@
 import { inspect } from 'node:util'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import { ConditionBuilder, ConditionInputError, EKendoOperator, KendoFilter, KendoFilterAdapter } from '../src'
+import { AllowedFields, anyCase, ConditionBuilder, ConditionInputError, EKendoOperator, KendoFilter, KendoFilterAdapter } from '../src'
 
 import { DATABASES, ILiveDatabase } from './support/databases'
 import { IRun, runsOn } from './support/runs'
@@ -120,9 +120,15 @@ const breaksAsName = (library: string, name: unknown): boolean =>
 /** SQL Server can report several errors for one query. Kysely then rejects with a list of them, Knex with an AggregateError. */
 const textOf = (reason: any): string => [reason, ...(reason.errors ?? [])].flat().map(String).join(' ')
 
-function conditionOf(filter: object, fields: string[] | '*', server = SERVERS[0]) {
+function conditionOf(filter: object, fields: AllowedFields, server = SERVERS[0]) {
   const client = new KendoFilterAdapter().deserialize(Object.freeze(filter) as KendoFilter, { fields })
   return server.add(client as ConditionBuilder).build()
+}
+
+/** The same filter with every field name in capitals, as a client can write it for a list that anyCase() made. */
+function inCapitals(filter: any): object {
+  if (Array.isArray(filter.filters)) return { ...filter, filters: filter.filters.map(inCapitals) }
+  return { ...filter, field: filter.field.toUpperCase() }
 }
 
 /** Checks every filter, and shows the shortest one that fails. */
@@ -138,6 +144,12 @@ async function checkAll(filters: object[], check: (filter: object, index: number
 
 it.each(ODD_NAMES)('the name %j is refused when the list does not hold it', (field) => {
   expect(() => conditionOf({ field, operator: 'isnull' }, ['name', 'tenant'])).toThrow(ConditionInputError)
+})
+
+it.each(ODD_NAMES)('the name %j is refused when a list in any letter case does not hold it', (field) => {
+  const read = (): unknown => conditionOf({ field, operator: 'isnull' }, anyCase(['name', 'tenant']))
+  if (field === 'NAME') expect(read()).toEqual({ $and: [{ field: 'name', op: '$isnull' }, expect.anything()] })
+  else expect(read).toThrow(ConditionInputError)
 })
 
 it.each(WRONG_SHAPES)('%j is refused', (filter) => {
@@ -170,7 +182,7 @@ for (const { dialect, label, skipReason, create } of DATABASES) {
     })
 
     /** Runs a filter through every library. Throws when one finds a row that the server excludes. */
-    async function search(filter: object, fields: string[] | '*', server = SERVERS[0]): Promise<Found[]> {
+    async function search(filter: object, fields: AllowedFields, server = SERVERS[0]): Promise<Found[]> {
       const condition = conditionOf(filter, fields, server)
       const answers = runs.map(({ library, find }) =>
         find(condition).then(
@@ -201,6 +213,15 @@ for (const { dialect, label, skipReason, create } of DATABASES) {
         }
       })
       expect(Object.keys(Object.prototype), 'the prototype was changed').toEqual([])
+    })
+
+    it('a name in capitals, for a list in any letter case, finds the rows of the name in the list, through every library', async () => {
+      const pick = randomFrom(SERVERS.length)
+      const filters = [...TESTS_ON_THE_SERVERS_COLUMN, ...Array.from({ length: 100 }, () => randomFilter(pick))]
+      await checkAll(filters, async (filter) => {
+        const expected = await search(filter, ['name', 'note', 'tenant'])
+        expect(await search(inCapitals(filter), anyCase(['name', 'note', 'tenant']))).toEqual(expected)
+      })
     })
 
     it.each(SERVERS)("beside $own: each test on the server's own column, and 100 random filters", async (server) => {

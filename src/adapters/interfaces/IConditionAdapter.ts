@@ -1,4 +1,5 @@
 import { Condition, ConditionBuilder } from '../../builder'
+import type { AnyCaseFields } from '../../utils/field-mapping'
 
 /**
  * Renames fields: a key becomes its value.
@@ -21,11 +22,13 @@ export interface ISerializationOptions {
 /**
  * The names that a client may send. A map also renames: with `{ EntryId: 'id' }` the client sends `EntryId`,
  * and the condition gets `id`. `'*'`, alone or in a list, lets every other name through as it is.
+ * The names are compared exactly, unless `anyCase()` made the list.
  *
  * @example
  * ['name', 'status', { EntryId: 'id' }]
+ * anyCase(['name', 'status', { EntryId: 'id' }])
  */
-export type AllowedFields = '*' | ReadonlyArray<string | FieldNameMapping> | ReadonlySet<string> | FieldNameMapping
+export type AllowedFields = '*' | ReadonlyArray<string | FieldNameMapping> | ReadonlySet<string> | FieldNameMapping | AnyCaseFields
 
 /**
  * The size of the filter that a client may send. In the constructor of `KendoFilterAdapter` a limit holds for every call

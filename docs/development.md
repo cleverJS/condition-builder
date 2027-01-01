@@ -68,7 +68,7 @@ src/
     ├── deep-clone.ts                the copy that the builder and from() make of what they get
     ├── operator-sets.ts             the operators in sets. The check and the adapters decide by the set
     ├── condition-input-error.ts     ConditionInputError
-    ├── field-mapping.ts             fieldMapping of serialize(), fields and types of deserialize(), resolveField(), resolveValue()
+    ├── field-mapping.ts             fieldMapping of serialize(), fields and types of deserialize(), anyCase(), resolveField(), resolveValue()
     ├── client-value.ts              the type of a client's value: text, or what types names
     ├── escape-like.ts               escapeLikeValue(), the pattern form for SQL Server
     └── dialect.ts                   the database names, LIKE or ILIKE, the escape character of a pattern
@@ -134,7 +134,7 @@ Change the document in the same commit as the code. Otherwise the two drift apar
 | Anything a service notices: behaviour, types, errors, peer ranges, the Node.js version | [CHANGELOG.md](../CHANGELOG.md), `AGENTS_INSTRUCTION.md` |
 | `create()`, `where()`, the groups, an operator, `build()`, what the builder refuses | [building-conditions.md](building-conditions.md) |
 | The shape or the meaning of a condition, the check, `from()` | [condition-format.md](condition-format.md) |
-| `KendoFilterAdapter`, `fields`, `types`, `resolveField()`, `resolveValue()`, the limits, `ConditionInputError` | [client-filters.md](client-filters.md) |
+| `KendoFilterAdapter`, `fields`, `anyCase()`, `types`, `resolveField()`, `resolveValue()`, the limits, `ConditionInputError` | [client-filters.md](client-filters.md) |
 | An SQL adapter, `dialect`, `fieldMapping`, text search, the registry | [adapters.md](adapters.md) |
 | The interfaces of an adapter, the exported helpers for one | [custom-adapters.md](custom-adapters.md) |
 | A workaround for a fault of a library or a database, or the tested version of one | [library-workarounds.md](library-workarounds.md) |

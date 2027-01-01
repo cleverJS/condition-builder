@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   AllowedFields,
+  anyCase,
   Condition,
   ConditionBuilder,
   ConditionInputError,
@@ -345,8 +346,11 @@ describe('the option `types`', () => {
     ['a Set', { fields: new Set(['anything']), types: { anything: 'number' } }],
     ['a map', { fields: { anything: 'column' }, types: { column: 'number' } }],
     ['a name of the prototype', { fields: ['anything', 'toString'], types: { anything: 'number', toString: 'date' } as never }],
+    ['a list in any letter case', { fields: anyCase(['Anything']), types: { Anything: 'number' } }],
+    ['a renamed field in any letter case', { fields: anyCase(['*', { ANYTHING: 'column' }]), types: { column: 'number' } }],
   ])('goes with the form of fields: %s', (_form, options) => {
     expect(valueOf('anything', options)).toBe(5)
+    expect(resolveValue('anything', '5', options)).toBe(5)
   })
 
   it('an empty map and undefined are no types', () => {
@@ -402,6 +406,25 @@ describe('the option `types`', () => {
   ])("the client's name of a renamed field is a mistake: %s", (_name, fields) => {
     const run = (): unknown => adapter.deserialize(leaf('EntryId'), { fields, types: { EntryId: 'number' } })
     expect(run).toThrow(new Error("'types' names 'EntryId', which the condition calls 'id'. Write the type for 'id'"))
+  })
+
+  it.each<[string, AllowedFields]>([
+    ['alone', anyCase([{ EntryId: 'id' }])],
+    ["beside '*'", anyCase(['*', { EntryId: 'id' }])],
+  ])("in a list in any letter case, the client's name is a mistake in every letter case: %s", (_name, fields) => {
+    for (const key of ['ENTRYID', 'entryid', 'EntryId']) {
+      const run = (): unknown => adapter.deserialize(leaf('EntryId'), { fields, types: { [key]: 'number' } })
+      expect(run).toThrow(new Error(`'types' names '${key}', which the condition calls 'id'. Write the type for 'id'`))
+    }
+  })
+
+  it('in a list in any letter case, the key is still the exact name in the condition', () => {
+    const fields = anyCase(['firstName', '*'])
+    expect(valueOf('FIRSTNAME', { fields, types: { firstName: 'number' } })).toBe(5)
+    const run = (): unknown => valueOf('FIRSTNAME', { fields, types: { FirstName: 'number' } })
+    expect(run).toThrow(new Error("'types' names 'FirstName', which the condition calls 'firstName'. Write the type for 'firstName'"))
+    // A name that the list does not hold keeps the letter case of the client, and so does its type
+    expect([valueOf('Other', { fields, types: { Other: 'number' } }), valueOf('OTHER', { fields, types: { Other: 'number' } })]).toEqual([5, '5'])
   })
 
   it('a name that is both, for two fields, belongs to the condition', () => {

@@ -40,6 +40,7 @@ export type {
   FieldType,
   FieldTypes,
 } from './adapters'
+export type { AnyCaseFields } from './utils'
 
 // Type system - operators
 export type {
@@ -56,6 +57,7 @@ export type {
 // Utilities: escape LIKE wildcards in user input, validate/normalize condition
 // trees at API boundaries, prune empty groups
 export {
+  anyCase,
   ConditionInputError,
   escapeLikeValue,
   isConditionGroup,

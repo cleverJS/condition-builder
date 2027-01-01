@@ -2,6 +2,7 @@ import knex from 'knex'
 import { describe, expect, it } from 'vitest'
 
 import {
+  anyCase,
   Condition,
   ConditionAdapterRegistry,
   ConditionBuilder,
@@ -90,6 +91,9 @@ const READS_DATA: Case[] = [
   ['the applier of Kysely', () => changedLater((condition) => forKysely('postgres', condition))],
   ['resolveField(): a name that is not in the list', () => resolveField('g', ['f'])],
   ['resolveField(): no name', () => resolveField(undefined as never, ['f'])],
+  ['resolveField(): a name that is in no letter case in the list', () => resolveField('g', anyCase(['f']))],
+  ['resolveField(): no name, for a list in any letter case', () => resolveField(undefined as never, anyCase(['f']))],
+  ['Kendo: a name that is in no letter case in the list', () => kendo({ ...LEAF, field: 'G' }, { fields: anyCase(['f']) })],
   ['resolveValue(): a name that is not in the list', () => resolveValue('g', 1, FIELDS)],
   ['resolveValue(): a value of another type', () => resolveValue('f', 'x', TYPED)],
   ['resolveValue(): an object', () => resolveValue('f', { $eq: 1 }, FIELDS)],
@@ -217,6 +221,13 @@ const WRITTEN_IN_CODE: Case[] = [
   ['fields with a refused name', () => kendo(LEAF, { fields: { f: 'users.*' } })],
   ['fields with an empty name', () => kendo(LEAF, { fields: [''] })],
   ['fields with two targets for one name', () => kendo(LEAF, { fields: ['f', { f: 'g' }] })],
+  ['anyCase() without a list', () => anyCase(undefined as never)],
+  ['anyCase(): a refused name', () => anyCase(['users.*'])],
+  ['anyCase(): two targets for one name', () => anyCase(['f', { f: 'g' }])],
+  ['anyCase(): two targets for two spellings of one name', () => anyCase(['f', { F: 'g' }])],
+  ['anyCase(): a list that is marked already', () => anyCase(anyCase(['f']) as never)],
+  ['fields with a marked list in it', () => kendo(LEAF, { fields: ['f', anyCase(['g'])] })],
+  ["types with the name of the client in another letter case, beside '*'", () => kendo(LEAF, { fields: anyCase(['*', { f: 'g' }]), types: { F: 'number' } })],
   ['types that are no map', () => kendo(LEAF, { ...FIELDS, types: ['f'] })],
   ['types with a word that is no type', () => kendo(LEAF, { ...FIELDS, types: { f: 'int' } })],
   ['types with a name that fields does not hold', () => kendo(LEAF, { ...FIELDS, types: { g: 'number' } })],
