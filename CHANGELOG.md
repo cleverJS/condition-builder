@@ -8,7 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-## [3.1.0] - Unreleased
+## [3.1.0] - 2027-01-01
 
 A client may write field names in any letter case, where the service allows it, and a service can bring a value of a filter into the form in which its column stores it. An error for a filter no longer shows the inside of a condition. In a service that uses neither of the two, every filter gives the same condition as with 3.0.0, or is refused as before.
 
