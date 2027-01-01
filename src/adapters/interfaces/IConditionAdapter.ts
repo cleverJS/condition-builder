@@ -1,4 +1,5 @@
 import { Condition, ConditionBuilder } from '../../builder'
+import type { AnyCaseFields } from '../../utils/field-mapping'
 
 /**
  * Renames fields: a key becomes its value.
@@ -21,11 +22,13 @@ export interface ISerializationOptions {
 /**
  * The names that a client may send. A map also renames: with `{ EntryId: 'id' }` the client sends `EntryId`,
  * and the condition gets `id`. `'*'`, alone or in a list, lets every other name through as it is.
+ * The names are compared exactly, unless `anyCase()` made the list.
  *
  * @example
  * ['name', 'status', { EntryId: 'id' }]
+ * anyCase(['name', 'status', { EntryId: 'id' }])
  */
-export type AllowedFields = '*' | ReadonlyArray<string | FieldNameMapping> | ReadonlySet<string> | FieldNameMapping
+export type AllowedFields = '*' | ReadonlyArray<string | FieldNameMapping> | ReadonlySet<string> | FieldNameMapping | AnyCaseFields
 
 /**
  * The size of the filter that a client may send. In the constructor of `KendoFilterAdapter` a limit holds for every call
@@ -53,6 +56,15 @@ export type FieldType = 'text' | 'number' | 'integer' | 'bigint' | 'boolean' | '
 export type FieldTypes = Readonly<Record<string, FieldType>>
 
 /**
+ * For a field of text, the function that brings a text of the client into the form in which the column stores it.
+ * The key is the name that the condition gets, as in `FieldTypes`.
+ *
+ * @example
+ * { email: (value) => value.trim().toLowerCase() }
+ */
+export type FieldNormalizers = Readonly<Record<string, (value: string) => string>>
+
+/**
  * Options for deserialization
  */
 export interface IDeserializationOptions extends IDeserializationLimits {
@@ -74,6 +86,13 @@ export interface IDeserializationOptions extends IDeserializationLimits {
    * caller about them.
    */
   types?: FieldTypes
+  /**
+   * Brings a value into the form in which its column stores it, such as an e-mail address in lower case.
+   * The function gets the text that the condition would hold, and returns the text that it holds. It runs for `eq`, `neq`
+   * and each value of `in`, and not for `null`. No other operator runs it: a part of a value, as `contains` takes it, has
+   * no stored form. Only a field without a type, or with the type `'text'`, takes a function.
+   */
+  normalize?: FieldNormalizers
 }
 
 export interface IConditionSerializer<TOutput> {

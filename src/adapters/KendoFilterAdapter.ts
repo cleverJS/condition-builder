@@ -5,6 +5,7 @@ import {
   describe,
   escapeLikeValue,
   fieldResolver,
+  isConditionGroup,
   isUnusableValue,
   MAX_NESTING_DEPTH,
   quote,
@@ -12,6 +13,8 @@ import {
   refuseNul,
   requireLevel,
   validateCondition,
+  validateFieldName,
+  validateOperatorValue,
   writeNumber,
 } from '../utils'
 
@@ -21,6 +24,8 @@ import { FieldType, IConditionDeserializer, IDeserializationLimits, IDeserializa
 // so 98 are left for the query of the service. SQLite takes a long list, but only about 1000 tests: a service with SQLite
 // needs a lower limit (docs/adr/0007-one-limit-for-the-size-of-a-filter.md)
 const DEFAULT_MAX_VALUES = 2000
+/** How an error names a filter that is one test. A test in a group is `filters[0]`, and in a group of that group `filters[0].filters[1]`. */
+const ROOT = 'filter'
 
 /**
  * Kendo UI DataSource filter format
@@ -94,6 +99,7 @@ type KendoConverter = (field: string, value: unknown, read: ReadValue) => Condit
 interface IReading {
   nameOf: (clientName: string) => string
   typeOf: (clientName: string) => FieldType | undefined
+  normalizerOf: (clientName: string) => ReadValue | undefined
   maxDepth: number
   maxValues: number
   valuesLeft: number
@@ -126,14 +132,21 @@ const TEXT_OPERATORS: ReadonlySet<string> = new Set<KendoOperator>([
   'isnotnullorempty',
 ])
 
-function valueReader(operator: string, field: string, type: FieldType | undefined): ReadValue {
+/**
+ * They compare with a whole value, and only a whole value has a form in which it is stored. `contains` takes a part of one:
+ * trimmed, 'ann ' would find other rows.
+ */
+const EXACT_OPERATORS: ReadonlySet<string> = new Set<KendoOperator>(['eq', 'neq', 'in'])
+
+function valueReader(operator: string, field: string, type: FieldType | undefined, normalize?: ReadValue): ReadValue {
   const place = `Kendo '${operator}' filter for field ${quote(field)}`
   if (type !== undefined && type !== 'text' && TEXT_OPERATORS.has(operator)) {
     throw new ConditionInputError(`${place} is for text, and the field has the type '${type}'`)
   }
   // `gt` and its kin take no boolean. As the text '1' it would get past the check of the condition
   const takesBoolean = operator === 'eq' || operator === 'neq'
-  return (value) => (typeof value === 'boolean' && !takesBoolean ? value : readClientValue(type, value, place))
+  const read: ReadValue = (value) => (typeof value === 'boolean' && !takesBoolean ? value : readClientValue(type, value, place))
+  return normalize && EXACT_OPERATORS.has(operator) ? (value) => normalize(read(value)) : read
 }
 
 const KENDO_CONVERTERS: Record<string, KendoConverter> = {
@@ -235,21 +248,26 @@ export class KendoFilterAdapter implements IConditionDeserializer<KendoFilter> {
    * @param options - The fields that the client may send, their types, and the limits for its filter
    */
   public deserialize(filter: KendoFilter, options: IDeserializationOptions): ConditionBuilder {
-    const { nameOf: resolve, typeOf } = fieldResolver(options)
+    const { nameOf, typeOf, normalizerOf } = fieldResolver(options)
     const { maxDepth, maxValues } = readLimits(options, this.#limits)
-    const read = (nameOf: IReading['nameOf']): Condition =>
-      this.#convert(filter, { nameOf, typeOf, maxDepth, maxValues, valuesLeft: maxValues }, maxDepth)
+    const read = (names: Pick<IReading, 'nameOf' | 'normalizerOf'>): Condition =>
+      this.#convert(filter, { ...names, typeOf, maxDepth, maxValues, valuesLeft: maxValues }, maxDepth, ROOT)
 
-    // An error of this check names the field as the client sent it. After the renaming it would show an internal name
-    validateCondition(read((clientName) => clientName))
-    return ConditionBuilder.from(read(resolve))
+    // In the first reading a converter gets the name as the client sent it, so its error shows no name from behind a map.
+    // validateCondition() is the net under the check of each test, with the same names: it sees a hole in `filters`, and the
+    // group that a converter builds. No function of `normalize` runs here: it is code of the service, for each value once,
+    // and only for a filter that passed
+    validateCondition(read({ nameOf: (clientName) => clientName, normalizerOf: () => undefined }))
+    return ConditionBuilder.from(read({ nameOf, normalizerOf }))
   }
 
-  #convert(filter: KendoFilter | null, reading: IReading, levelsLeft: number): Condition {
+  #convert(filter: KendoFilter | null, reading: IReading, levelsLeft: number, path: string): Condition {
     if (!filter) {
       throw new ConditionInputError(`Kendo filter must be an object, got ${describe(filter)}`)
     }
-    return this.#isCompositeFilter(filter) ? this.#convertCompositeFilter(filter, reading, levelsLeft) : this.#convertSimpleFilter(filter, reading)
+    return this.#isCompositeFilter(filter)
+      ? this.#convertCompositeFilter(filter, reading, levelsLeft, path)
+      : this.#convertSimpleFilter(filter, reading, path)
   }
 
   #isCompositeFilter(filter: KendoFilter): filter is IKendoGroup {
@@ -263,7 +281,7 @@ export class KendoFilterAdapter implements IConditionDeserializer<KendoFilter> {
     return isGroup
   }
 
-  #convertCompositeFilter(filter: IKendoGroup, reading: IReading, levelsLeft: number): ConditionGroup {
+  #convertCompositeFilter(filter: IKendoGroup, reading: IReading, levelsLeft: number, path: string): ConditionGroup {
     requireLevel(levelsLeft, reading.maxDepth)
     if (!Array.isArray(filter.filters)) {
       throw new ConditionInputError("Kendo composite filter requires 'filters' to be an array")
@@ -271,7 +289,8 @@ export class KendoFilterAdapter implements IConditionDeserializer<KendoFilter> {
     if (filter.logic !== 'and' && filter.logic !== 'or') {
       throw new ConditionInputError(`Kendo composite filter requires 'logic' to be 'and' or 'or', got ${describe(filter.logic)}`)
     }
-    const conditions = filter.filters.map((f) => this.#convert(f, reading, levelsLeft - 1))
+    const inside = path === ROOT ? '' : `${path}.`
+    const conditions = filter.filters.map((child, index) => this.#convert(child, reading, levelsLeft - 1, `${inside}filters[${index}]`))
 
     if (filter.logic === 'and') {
       return { $and: conditions }
@@ -280,10 +299,11 @@ export class KendoFilterAdapter implements IConditionDeserializer<KendoFilter> {
     }
   }
 
-  #convertSimpleFilter(filter: IKendoItem, reading: IReading): Condition {
+  #convertSimpleFilter(filter: IKendoItem, reading: IReading, path: string): Condition {
     if (typeof filter.field !== 'string' || filter.field.trim().length === 0) {
       throw new ConditionInputError("Kendo filter requires 'field' to be a non-empty string")
     }
+    validateFieldName(filter.field, path)
     if (typeof filter.operator !== 'string') {
       throw new ConditionInputError(`Kendo filter for field ${quote(filter.field)} requires 'operator' to be a string`)
     }
@@ -293,8 +313,12 @@ export class KendoFilterAdapter implements IConditionDeserializer<KendoFilter> {
       throw new ConditionInputError(`Unsupported Kendo operator: ${quote(filter.operator, '')} (field ${quote(filter.field)})`)
     }
 
-    const read = valueReader(operator, filter.field, reading.typeOf(filter.field))
+    const read = valueReader(operator, filter.field, reading.typeOf(filter.field), reading.normalizerOf(filter.field))
     const condition = KENDO_CONVERTERS[operator](reading.nameOf(filter.field), filter.value, read)
+    if (!isConditionGroup(condition)) {
+      const at = { path: `${path} (field ${quote(filter.field)})`, operator: quote(filter.operator) }
+      validateOperatorValue(condition.op, 'value' in condition ? condition.value : undefined, at)
+    }
     reading.valuesLeft -= countValues(condition)
     if (reading.valuesLeft < 0) {
       throw new ConditionInputError(

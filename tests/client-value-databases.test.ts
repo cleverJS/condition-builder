@@ -26,15 +26,16 @@ const TENANTS = [7, 9, 11]
 /**
  * Every title of tenant 7 is a number, so a comparison that fails did so because of the row of tenant 8.
  * `rate` and `ratio` hold numbers that JavaScript writes with an exponent, and `word` holds a flag as a word.
+ * `email` holds each address in its stored form: trimmed and in lower case.
  */
 const ROWS = [
   { id: 1, tenant: 7, title: '5', qty: 5, price: 1.5, score: 0.25, paid: true, made: '2026-01-01', rate: 5e-7, ratio: 5e-7, word: 'true' },
   { id: 2, tenant: 7, title: '15', qty: 15, price: 10, score: 2.5, paid: false, made: '2026-01-02', rate: 1.5e-9, ratio: 1.5e-9, word: 'false' },
   { id: 3, tenant: 7, title: '1', qty: 100, price: 10.01, score: 1000, paid: true, made: '2026-01-03', rate: 2, ratio: 2, word: '1' },
   { id: 4, tenant: 8, title: 'no number', qty: 5, price: 1.5, score: 0.25, paid: true, made: '2026-01-02', rate: 5e-7, ratio: 5e-7, word: 'true' },
-]
+].map((row, index) => ({ ...row, email: ['ann@example.com', 'bob@example.com', 'cy@example.com', 'ann@example.com'][index] }))
 
-const FIELDS = ['title', 'qty', 'price', 'score', 'paid', 'made', 'rate', 'ratio', 'word', { EntryId: 'id' }]
+const FIELDS = ['title', 'qty', 'price', 'score', 'paid', 'made', 'rate', 'ratio', 'word', 'email', { EntryId: 'id' }]
 const NUMBERS = { id: 'number', qty: 'number', price: 'number', score: 'number', rate: 'number', ratio: 'number' } as const
 const TYPES: FieldTypes = { ...NUMBERS, paid: 'boolean', made: 'date', word: 'text' }
 const WITHOUT: IDeserializationOptions = { fields: FIELDS }
@@ -111,6 +112,7 @@ const ENTITY = {
     rate: { type: 'decimal', precision: 18, scale: 10 },
     ratio: { type: 'double' },
     word: { type: 'string' },
+    email: { type: 'string' },
   },
 }
 
@@ -185,6 +187,7 @@ for (const { dialect, label, skipReason, create } of DATABASES) {
         t.decimal('rate', 18, 10)
         t.double('ratio')
         t.string('word', 10)
+        t.string('email', 100)
       })
       await db.knex(TABLE).insert(ROWS)
     }, 60_000)
@@ -239,6 +242,16 @@ for (const { dialect, label, skipReason, create } of DATABASES) {
           expect(await run.find(conditionOf(['qty', 'eq', value, []], options))).toEqual([2])
           expect(await run.find(conditionOf(['qty', 'gte', value, []], options))).toEqual([2, 3])
         }
+      })
+
+      it('with normalize, eq, neq and in find the rows that hold the stored form of the value', async () => {
+        const options: IDeserializationOptions = { fields: FIELDS, normalize: { email: (value) => value.trim().toLowerCase() } }
+        // The space in front is what no collation ignores: without the function no database finds a row
+        const sent = ' Ann@Example.com '
+        expect(await run.find(conditionOf(['email', 'eq', sent, []], WITHOUT)), 'eq without').toEqual([])
+        expect(await run.find(conditionOf(['email', 'eq', sent, []], options)), 'eq').toEqual([1])
+        expect(await run.find(conditionOf(['email', 'neq', sent, []], options)), 'neq').toEqual([2, 3])
+        expect(await run.find(conditionOf(['email', 'in', [' BOB@example.com', 'Cy@Example.com\n'], []], options)), 'in').toEqual([2, 3])
       })
 
       describe('a value of another type for a column of text gives the rows of the caller, whatever the other rows hold', () => {

@@ -68,7 +68,7 @@ src/
     ├── deep-clone.ts                the copy that the builder and from() make of what they get
     ├── operator-sets.ts             the operators in sets. The check and the adapters decide by the set
     ├── condition-input-error.ts     ConditionInputError
-    ├── field-mapping.ts             fieldMapping of serialize(), fields and types of deserialize(), resolveField(), resolveValue()
+    ├── field-mapping.ts             fieldMapping of serialize(), fields, types and normalize of deserialize(), anyCase(), resolveField(), resolveValue()
     ├── client-value.ts              the type of a client's value: text, or what types names
     ├── escape-like.ts               escapeLikeValue(), the pattern form for SQL Server
     └── dialect.ts                   the database names, LIKE or ILIKE, the escape character of a pattern
@@ -113,13 +113,15 @@ Where a new rule goes inside that file decides which error a service gets. A rul
 - Throw `ConditionInputError` from what reads data: `deserialize()`, `resolveField()`, `resolveValue()`, `from()`, `addCondition()`, `validateCondition()`, and the check of the condition in `serialize()` and in its applier. Throw a plain `Error` from a call that is written in code, such as `create()`, `where()` and the methods of `where(field)`. Throw it also for a wrong option, for what an adapter cannot write, and for a dialect that is not the one of the query. The class says that data is wrong, not whose data. Around the reading of a request a service answers it with a 400 and shows its text to the client, so a call that is written in code must never throw it. From `serialize()` it means a condition that the service wrote itself, and stays a 500. `tests/condition-input-error.test.ts` holds which is which.
 - An error for a filter names the field as the client sent it, never the name it is mapped to.
 
-**The peer packages stay optional.** A service installs only the query library that it uses. So no file of `src/` may load `knex`, `kysely` or `@mikro-orm/core` when the package is imported.
+**The peer packages stay optional.** A service needs only the query library that it uses. So no file of `src/` may load `knex`, `kysely` or `@mikro-orm/core` when the package is imported.
 
 - Take their types with `import type`.
 - Where a value of the package is needed, as `sql` of Kysely, load it with `require()` in a `try`, and throw in the constructor of the adapter when it is missing.
 - `pnpm check:package` proves this on the built package.
 
-**A known fault in a peer package raises the version that the library demands.** When Knex, Kysely, MikroORM or `mysql2` gets a new advisory, the range in `peerDependencies` moves to the version that fixes it. Look in the security advisories of each repository on GitHub: OSV and `npm audit` do not show most of them. A narrower range is a breaking change for a service that is below it, so the changelog and the upgrade page name it. Before a range changes, run the suite once on the lowest versions that it allows, in a copy of the repository: the dev dependencies are the newest ones.
+**Only a package that the code loads is a peer package.** GitHub Packages does not pass the word "optional" on, so npm and pnpm install every peer package in every service: see [An optional peer package arrives as a required one](library-workarounds.md#an-optional-peer-package-arrives-as-a-required-one). For this reason `mysql2` is none ([ADR 0008](adr/0008-mysql2-is-no-peer-package.md)). The version of it that a service needs stands in the README, in the upgrade page and in `AGENTS_INSTRUCTION.md`.
+
+**A known fault in a peer package raises the version that the library demands.** When Knex, Kysely or MikroORM gets a new advisory, the range in `peerDependencies` moves to the version that fixes it. When `mysql2` gets one, the version in those three documents and the dev dependency move. Look in the security advisories of each repository on GitHub: OSV and `npm audit` do not show most of them. A narrower range is a breaking change for a service that is below it, so the changelog and the upgrade page name it. Before a range changes, run the suite once on the lowest versions that it allows, in a copy of the repository: the dev dependencies are the newest ones.
 
 **The build stays CommonJS with the hint for named imports.** `.swcrc` sets `exportInteropAnnotation` and has no `jsc.minify`: see [Minifying removes the names of the exports](library-workarounds.md#minifying-removes-the-names-of-the-exports). Do not add a second build for ES modules. Two copies of the package in one process would not share their classes, and `instanceof ConditionInputError` would fail between them.
 
@@ -132,7 +134,7 @@ Change the document in the same commit as the code. Otherwise the two drift apar
 | Anything a service notices: behaviour, types, errors, peer ranges, the Node.js version | [CHANGELOG.md](../CHANGELOG.md), `AGENTS_INSTRUCTION.md` |
 | `create()`, `where()`, the groups, an operator, `build()`, what the builder refuses | [building-conditions.md](building-conditions.md) |
 | The shape or the meaning of a condition, the check, `from()` | [condition-format.md](condition-format.md) |
-| `KendoFilterAdapter`, `fields`, `types`, `resolveField()`, `resolveValue()`, the limits, `ConditionInputError` | [client-filters.md](client-filters.md) |
+| `KendoFilterAdapter`, `fields`, `anyCase()`, `types`, `normalize`, `resolveField()`, `resolveValue()`, the limits, `ConditionInputError` | [client-filters.md](client-filters.md) |
 | An SQL adapter, `dialect`, `fieldMapping`, text search, the registry | [adapters.md](adapters.md) |
 | The interfaces of an adapter, the exported helpers for one | [custom-adapters.md](custom-adapters.md) |
 | A workaround for a fault of a library or a database, or the tested version of one | [library-workarounds.md](library-workarounds.md) |

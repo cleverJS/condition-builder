@@ -630,13 +630,14 @@ describe('a tree has at most 50 levels of groups', () => {
 })
 
 describe('a field name that a database library reads in its own way', () => {
-  type NamedEntrance = [entrance: string, enter: (field: string) => unknown]
+  /** `place` is how the error names where the field stands: a filter of a client is no condition. */
+  type NamedEntrance = [entrance: string, enter: (field: string) => unknown, place?: string]
   const DATA: NamedEntrance[] = [
     ...ENTRANCES.map(([name, enter]): NamedEntrance => [name, (field) => enter({ field, op: '$eq', value: 1 })]),
     ['the constructor', (field) => new ConditionBuilder({ field, op: '$eq', value: 1 })],
     ['validateConditionItem()', (field) => validateConditionItem({ field, op: '$eq', value: 1 })],
     ['addCondition()', (field) => ConditionBuilder.create().addCondition({ field, op: '$eq', value: 1 })],
-    ['the Kendo adapter', (field) => new KendoFilterAdapter().deserialize({ field, operator: 'eq', value: 1 }, { fields: '*' })],
+    ['the Kendo adapter', (field) => new KendoFilterAdapter().deserialize({ field, operator: 'eq', value: 1 }, { fields: '*' }), 'filter'],
   ]
   const CALLS: NamedEntrance[] = [
     ['where(field).eq()', (field) => ConditionBuilder.create().where(field).eq(1)],
@@ -651,15 +652,15 @@ describe('a field name that a database library reads in its own way', () => {
   const REFUSED = ['*', 'users.*', '*.id', 'a*b', '?', 'name??', 'a?b', '__proto__', '$', '$exists', '$some', '$none', '$every', '$id']
   const GROUP_KEYS = ['$and', '$or']
   const TABLE = [
-    ...DATA.map(([entrance, enter]) => ({ entrance, enter, refused: [...REFUSED, ...GROUP_KEYS], Kind: ConditionInputError })),
-    ...CALLS.map(([entrance, enter]) => ({ entrance, enter, refused: [...REFUSED, ...GROUP_KEYS], Kind: Error })),
-    ...DESCRIPTORS.map(([entrance, enter]) => ({ entrance, enter, refused: REFUSED, Kind: Error })),
+    ...DATA.map(([entrance, enter, place]) => ({ entrance, enter, place, refused: [...REFUSED, ...GROUP_KEYS], Kind: ConditionInputError })),
+    ...CALLS.map(([entrance, enter, place]) => ({ entrance, enter, place, refused: [...REFUSED, ...GROUP_KEYS], Kind: Error })),
+    ...DESCRIPTORS.map(([entrance, enter, place]) => ({ entrance, enter, place, refused: REFUSED, Kind: Error })),
   ]
 
-  describe.each(TABLE)('$entrance', ({ enter, refused, Kind }) => {
+  describe.each(TABLE)('$entrance', ({ enter, place = 'condition', refused, Kind }) => {
     it.each(refused)('refuses %s', (field) => {
       expect(() => enter(field)).toThrow(
-        new Kind(`condition (field '${field}'): a field name must not start with '$', contain '*' or '?', or be '__proto__'`)
+        new Kind(`${place} (field '${field}'): a field name must not start with '$', contain '*' or '?', or be '__proto__'`)
       )
     })
 

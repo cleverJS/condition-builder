@@ -1,11 +1,13 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import {
   AllowedFields,
+  anyCase,
   Condition,
   ConditionBuilder,
   ConditionInputError,
   EKendoOperator,
+  FieldNormalizers,
   FieldType,
   FieldTypes,
   IDeserializationOptions,
@@ -175,7 +177,9 @@ describe('the value of a client becomes the type that the server names', () => {
       }
       for (const [operator, op] of Object.entries(COMPARISONS)) {
         if (typeof sent === 'boolean' || typeof inCondition === 'boolean') {
-          expect(() => read(operator, sent, options), operator).toThrow(/^condition \(field 'Sent'\): \$\w+ requires a comparable value/)
+          expect(() => read(operator, sent, options), operator).toThrow(
+            new ConditionInputError(`filter (field 'Sent'): '${operator}' requires a comparable value (string|number|Date)`)
+          )
         } else {
           expect(read(operator, sent, options), operator).toEqual({ field: 'column', op, value: inCondition })
         }
@@ -189,7 +193,7 @@ describe('the value of a client becomes the type that the server names', () => {
           )
         )
       } else {
-        expect(() => read('in', [sent], options)).toThrow(/^(condition \(field 'Sent'\): \$in|Kendo 'in' filter for field 'Sent') requires an array/)
+        expect(() => read('in', [sent], options)).toThrow(/^(filter \(field 'Sent'\): 'in'|Kendo 'in' filter for field 'Sent') requires an array/)
       }
     }
   )
@@ -345,8 +349,11 @@ describe('the option `types`', () => {
     ['a Set', { fields: new Set(['anything']), types: { anything: 'number' } }],
     ['a map', { fields: { anything: 'column' }, types: { column: 'number' } }],
     ['a name of the prototype', { fields: ['anything', 'toString'], types: { anything: 'number', toString: 'date' } as never }],
+    ['a list in any letter case', { fields: anyCase(['Anything']), types: { Anything: 'number' } }],
+    ['a renamed field in any letter case', { fields: anyCase(['*', { ANYTHING: 'column' }]), types: { column: 'number' } }],
   ])('goes with the form of fields: %s', (_form, options) => {
     expect(valueOf('anything', options)).toBe(5)
+    expect(resolveValue('anything', '5', options)).toBe(5)
   })
 
   it('an empty map and undefined are no types', () => {
@@ -404,6 +411,25 @@ describe('the option `types`', () => {
     expect(run).toThrow(new Error("'types' names 'EntryId', which the condition calls 'id'. Write the type for 'id'"))
   })
 
+  it.each<[string, AllowedFields]>([
+    ['alone', anyCase([{ EntryId: 'id' }])],
+    ["beside '*'", anyCase(['*', { EntryId: 'id' }])],
+  ])("in a list in any letter case, the client's name is a mistake in every letter case: %s", (_name, fields) => {
+    for (const key of ['ENTRYID', 'entryid', 'EntryId']) {
+      const run = (): unknown => adapter.deserialize(leaf('EntryId'), { fields, types: { [key]: 'number' } })
+      expect(run).toThrow(new Error(`'types' names '${key}', which the condition calls 'id'. Write the type for 'id'`))
+    }
+  })
+
+  it('in a list in any letter case, the key is still the exact name in the condition', () => {
+    const fields = anyCase(['firstName', '*'])
+    expect(valueOf('FIRSTNAME', { fields, types: { firstName: 'number' } })).toBe(5)
+    const run = (): unknown => valueOf('FIRSTNAME', { fields, types: { FirstName: 'number' } })
+    expect(run).toThrow(new Error("'types' names 'FirstName', which the condition calls 'firstName'. Write the type for 'firstName'"))
+    // A name that the list does not hold keeps the letter case of the client, and so does its type
+    expect([valueOf('Other', { fields, types: { Other: 'number' } }), valueOf('OTHER', { fields, types: { Other: 'number' } })]).toEqual([5, '5'])
+  })
+
   it('a name that is both, for two fields, belongs to the condition', () => {
     const options: IDeserializationOptions = { fields: ['*', { a: 'b', b: 'c' }], types: { b: 'number' } }
     expect([valueOf('a', options), valueOf('b', options), valueOf('other', options)]).toEqual([5, '5', '5'])
@@ -413,6 +439,172 @@ describe('the option `types`', () => {
     // @ts-expect-error -- 'int' is no FieldType
     const types: FieldTypes = { id: 'int' }
     expect(() => valueOf('id', { fields: ['id'], types })).toThrow(ONE_OF)
+  })
+})
+
+describe('the option `normalize`', () => {
+  const stored = (value: string): string => value.trim().toLowerCase()
+  const withFunction = (normalize: unknown, type?: FieldType): IDeserializationOptions =>
+    ({ ...optionsFor(type), normalize }) as IDeserializationOptions
+  const NORMALIZED = withFunction({ column: stored })
+
+  it('eq, neq and each value of in get the form in which the column stores the value', () => {
+    expect(read('eq', ' Ann@Example.com ', NORMALIZED)).toEqual({ field: 'column', op: '$eq', value: 'ann@example.com' })
+    expect(read('neq', ' Ann@Example.com ', NORMALIZED)).toEqual({ field: 'column', op: '$ne', value: 'ann@example.com' })
+    expect(read('IN', [' Ann@Example.com ', 'BOB@example.com'], NORMALIZED)).toEqual({
+      field: 'column',
+      op: '$in',
+      value: ['ann@example.com', 'bob@example.com'],
+    })
+  })
+
+  it('the function gets the text that the condition would hold, also for a number and a flag', () => {
+    const calls = vi.fn((value: string) => value)
+    read('eq', 15, withFunction({ column: calls }))
+    read('eq', true, withFunction({ column: calls }))
+    read('eq', true, withFunction({ column: calls }, 'text'))
+    read('in', [1.5, 'a'], withFunction({ column: calls }))
+    expect(calls.mock.calls).toEqual([['15'], ['1'], ['true'], ['1.5'], ['a']])
+  })
+
+  it('no other operator runs the function, and null does not', () => {
+    const calls = vi.fn(stored)
+    const options = withFunction({ column: calls })
+    const others = Object.values(EKendoOperator).filter((operator) => !['eq', 'neq', 'in'].includes(operator))
+    expect(others).toHaveLength(16)
+    for (const operator of others) {
+      expect(read(operator, ' A ', options), operator).toEqual(read(operator, ' A ', optionsFor()))
+    }
+    expect(read('eq', null, options)).toEqual({ field: 'column', op: '$isnull' })
+    expect(read('neq', null, options)).toEqual({ field: 'column', op: '$notnull' })
+    expect(read('in', [], options)).toEqual({ field: 'column', op: '$in', value: [] })
+    expect(calls).not.toHaveBeenCalled()
+  })
+
+  it('the function runs once for each value, and only for a filter whose tests all passed the check', () => {
+    const calls = vi.fn(stored)
+    const options: IDeserializationOptions = { fields: ['email', 'name'], normalize: { email: calls } }
+    const good: KendoFilter = { field: 'email', operator: 'eq', value: 'A' }
+    const beside = (...filters: object[]): KendoFilter => ({ logic: 'and', filters: [good, ...(filters as KendoFilter[])] })
+
+    adapter.deserialize(beside({ field: 'email', operator: 'in', value: ['B', 'C', 'B'] }, { logic: 'or', filters: [good] }), options)
+    expect(calls.mock.calls).toEqual([['A'], ['B'], ['C'], ['B'], ['A']])
+
+    calls.mockClear()
+    const WRONG: object[] = [
+      { field: 'name', operator: 'contains', value: null },
+      { field: 'name', operator: 'gt', value: null },
+      { field: 'name', operator: 'eq' },
+      { field: 'name', operator: 'eq', value: {} },
+      { field: 'name', operator: 'near', value: 1 },
+      { field: 'email', operator: 'in', value: ['a', null] },
+      { field: 'email', operator: 'eq', value: 'a\0' },
+      { field: '$name', operator: 'eq', value: 1 },
+      { logic: 'xor', filters: [] },
+    ]
+    for (const wrong of WRONG) {
+      expect(() => adapter.deserialize(beside(wrong), options), JSON.stringify(wrong)).toThrow(ConditionInputError)
+    }
+    expect(() => adapter.deserialize(beside(good), { ...options, maxValues: 1 })).toThrow(ConditionInputError)
+    expect(calls).not.toHaveBeenCalled()
+  })
+
+  it.each<[string, AllowedFields, string]>([
+    ['a renamed field', ['id', { Mail: 'email' }], 'Mail'],
+    ['both names of one field', ['email', { Mail: 'email' }], 'email'],
+    ["'*'", '*', 'email'],
+    ['a list in any letter case', anyCase(['id', { Mail: 'email' }]), 'MAIL'],
+  ])('the key is the name that the condition gets: %s', (_form, fields, sent) => {
+    const filter: KendoFilter = { field: sent, operator: 'eq', value: ' Ann@Example.com ' }
+    const condition = adapter.deserialize(filter, { fields, normalize: { email: stored } }).build()
+    expect(condition).toEqual({ field: 'email', op: '$eq', value: 'ann@example.com' })
+  })
+
+  const NO_MAP = "'normalize' must be a map { name: function }, got"
+  const A_FUNCTION = 'It must be a function that takes a text and returns a text'
+  const MISTAKES: Array<[name: string, normalize: unknown, message: string]> = [
+    ['null', null, `${NO_MAP} null`],
+    ['a function', stored, `${NO_MAP} a function`],
+    ['a list', [stored], `${NO_MAP} an array`],
+    ['a Map', new Map([['title', stored]]), `${NO_MAP} an object`],
+    ['a word in place of a function', { title: 'trim' }, `'normalize' gives 'title' 'trim' (string). ${A_FUNCTION}`],
+    ['a forgotten function', { title: undefined }, `'normalize' gives 'title' 'undefined' (undefined). ${A_FUNCTION}`],
+    ['a name that is not in fields', { title: stored, titel: stored }, "'normalize' names 'titel', which 'fields' does not hold"],
+    ['a name of the prototype', { toString: stored }, "'normalize' names 'toString', which 'fields' does not hold"],
+    ['the name of the client', { EntryId: stored }, "'normalize' names 'EntryId', which the condition calls 'id'. Write the function for 'id'"],
+  ]
+
+  it.each(MISTAKES)('a mistake throws on every call, before the filter is read: %s', (_name, normalize, message) => {
+    const options = { fields: ['title', { EntryId: 'id' }], normalize } as IDeserializationOptions
+    const leaf = (field: string): KendoFilter => ({ field, operator: 'eq', value: 5 })
+    for (const filter of [{ logic: 'and', filters: [] } as KendoFilter, leaf('title'), leaf('EntryId'), leaf('other'), null as never]) {
+      expect(() => adapter.deserialize(filter, options)).toThrow(new Error(message))
+    }
+    expect(() => resolveValue('title', 5, options)).toThrow(new Error(message))
+  })
+
+  it.each(['number', 'integer', 'bigint', 'boolean', 'date'] as const)('a field with the type %s takes no function', (type) => {
+    const message = `'normalize' names 'column', which has the type '${type}'. Only a field without a type, or with 'text', takes a function`
+    expect(() => read('isnull', undefined, withFunction({ column: stored }, type))).toThrow(new Error(message))
+    expect(() => resolveValue('Sent', null, withFunction({ column: stored }, type))).toThrow(new Error(message))
+  })
+
+  it("a field with the type 'text' takes one", () => {
+    expect(read('eq', ' A ', withFunction({ column: stored }, 'text'))).toEqual({ field: 'column', op: '$eq', value: 'a' })
+  })
+
+  it.each<[string, unknown, string]>([
+    ['a number', 5, "'5' (number)"],
+    ['null', null, 'null'],
+    ['nothing', undefined, "'undefined' (undefined)"],
+    ['a list', ['a'], 'an array'],
+    ['a Promise', Promise.resolve('a'), 'an object'],
+    ['a String object', new String('a'), 'an object'],
+  ])('a result that is no text is a mistake in the code of the service: %s', (_name, result, got) => {
+    const options = withFunction({ column: () => result })
+    const refusal = expect.objectContaining({ name: 'Error', constructor: Error, message: `'normalize' for 'column' must return a text, got ${got}` })
+    expect(() => read('eq', 'a', options)).toThrow(refusal)
+    expect(() => read('neq', 'a', options)).toThrow(refusal)
+    expect(() => read('in', ['a'], options)).toThrow(refusal)
+  })
+
+  it('an async function does not compile, and what it returns is refused', () => {
+    // @ts-expect-error -- the function returns a text, and not a Promise of one
+    const normalize: FieldNormalizers = { column: async (value: string) => value }
+    expect(() => read('eq', 'a', withFunction(normalize))).toThrow(new Error("'normalize' for 'column' must return a text, got an object"))
+  })
+
+  it('an error that the function throws goes through as it is', () => {
+    const failure = new RangeError('no stored form')
+    const fails = (): string => {
+      throw failure
+    }
+    let thrown: unknown
+    try {
+      read('eq', 'a', withFunction({ column: fails }))
+    } catch (error) {
+      thrown = error
+    }
+    expect(thrown).toBe(failure)
+  })
+
+  it('a Date of a filter that the service built itself is no text, and the function does not get it', () => {
+    const calls = vi.fn(stored)
+    expect(read('eq', DATE, withFunction({ column: calls }))).toEqual({ field: 'column', op: '$eq', value: DATE })
+    expect(calls).not.toHaveBeenCalled()
+  })
+
+  it('an empty map and undefined are no functions', () => {
+    for (const normalize of [{}, undefined]) {
+      expect(read('eq', ' A ', withFunction(normalize))).toEqual({ field: 'column', op: '$eq', value: ' A ' })
+    }
+  })
+
+  it('the constructor of the adapter takes no function', () => {
+    // @ts-expect-error -- `normalize` belongs to one route, as `fields` does
+    const kendo = new KendoFilterAdapter({ normalize: { column: stored } })
+    const filter: KendoFilter = { field: 'Sent', operator: 'eq', value: ' A ' }
+    expect(kendo.deserialize(filter, optionsFor()).build()).toEqual({ field: 'column', op: '$eq', value: ' A ' })
   })
 })
 
@@ -455,6 +647,14 @@ describe('resolveValue() in a deserializer of a service, as docs/custom-adapters
     expect(() => deserialize([['price', 'eq', 'cheap']], options)).toThrow(
       new ConditionInputError(`Field 'price' requires ${WANTED.number}, got 'cheap' (string)`)
     )
+  })
+
+  it('no function of normalize runs here, because the operator is not known', () => {
+    const calls = vi.fn((value: string) => value.trim())
+    const options: IDeserializationOptions = { fields: FIELDS, normalize: { title: calls } }
+    expect(resolveValue('title', ' a ', options)).toBe(' a ')
+    expect(resolveValue('title', [' a ', 5], options)).toEqual([' a ', '5'])
+    expect(calls).not.toHaveBeenCalled()
   })
 
   // The object form of the builder reads an object as operators, and `const { from, to } = …` takes a number out of it

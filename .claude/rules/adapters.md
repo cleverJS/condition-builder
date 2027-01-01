@@ -9,8 +9,7 @@ paths:
 # Adapters
 
 How to use the adapters is in `docs/adapters.md` and `docs/client-filters.md`, and what an adapter of a service must
-keep in `docs/custom-adapters.md`. This file holds what a change of the built-in ones must keep. Which class of error
-to throw is the table "Two kinds of error" in `.claude/rules/conditions.md`.
+keep in `docs/custom-adapters.md`. Which class of error to throw: "Two kinds of error" in `.claude/rules/conditions.md`.
 
 ## The three serializers
 
@@ -64,8 +63,9 @@ Everything in its input can be hostile: the field, the operator, the value, the 
   is required in the class and in `IConditionDeserializer`. Services call the adapter through the interface, and
   only then `tsc` reports a call without the list.
 - **The filter is converted twice.** The first time with the client's names, only to check it. So no error shows a
-  name from the right side of a map. Keep that order when you add a check. What is counted during a reading, such as
-  the values, lives in `IReading`, which is new for each of the two. A counter outside it counts twice.
+  name from the right side of a map. Keep that order when you add a check. What a reading counts, such as the values,
+  lives in `IReading`, new for each of the two: a counter outside it counts twice. Code of the service, as a function
+  of `normalize`, runs in the second reading only: once for each value, and only for a filter that passed the first.
 - **A converter that changes the value checks its type first,** as `escapedText()` does. After the change the shared
   check sees only the result: text made from an object looks like any other text.
 - **The type of a client's value comes from the server:** from `types`, and text without it. Never let the JSON
@@ -73,10 +73,10 @@ Everything in its input can be hostile: the field, the operator, the value, the 
   answer then depends on rows that the caller may not see (`docs/adr/0006-the-server-chooses-the-type-of-a-clients-value.md`).
   `readClientValue()` in `utils/client-value.ts` is the one reader, also behind the exported `resolveValue()`.
 - **A new option** is declared in `interfaces/IConditionAdapter.ts`, because services call through the interface. A
-  limit for the size goes into `IDeserializationLimits`, which the constructor takes too. What belongs to a route,
-  as `fields` and `types`, goes into `IDeserializationOptions` only: the constructor must not take it. A wrong
-  value throws a plain `Error` before the filter is read, as `readLimit()` does. `maxDepth` and `maxValues` are
-  checked while the filter is read, not after the tree is built.
+  limit for the size goes into `IDeserializationLimits`, which the constructor takes too. What belongs to a route, as
+  `fields`, `types` and `normalize`, goes into `IDeserializationOptions` only: the constructor must not take it. A
+  wrong value throws a plain `Error` before the filter is read, as `readLimit()` does. `maxDepth` and `maxValues`
+  are checked while the filter is read, not after the tree is built.
 - Look an operator up with `Object.hasOwn(KENDO_CONVERTERS, operator)`. The operator `__proto__` must end in the
   usual "Unsupported Kendo operator".
 - Text goes through `escapeLikeValue()`. The negated text operators use `$notilike`, so that an operator and its

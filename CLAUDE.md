@@ -85,7 +85,7 @@ The map of the folders is in `docs/development.md`.
   an interface without `I`, and `src` has warnings. Count them before and after a change, and add none.
 - `#name` for what is private. Nothing before the name of a type alias.
 - No comment that retells the code. A comment gives a reason that the code cannot show.
-- An error text names the place and the field: `condition.$and[0] (field 'age'): …`.
+- An error text names the place and the field: `condition.$and[0] (field 'age'): …`, for a filter `filters[0] (…): …`.
 
 ## Before you call a change done
 

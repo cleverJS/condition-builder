@@ -166,7 +166,7 @@ const condition = builder.where('tenantId').eq(7).build()
 
 The input of a deserializer comes from a client. [Filters from a client](client-filters.md) says what can go wrong with it. A deserializer of your own has to close the same doors as the Kendo adapter.
 
-- **Take every field name from `resolveField(name, options.fields)`.** It returns the name for the condition, and it throws a `ConditionInputError` for a name that the list does not allow. `fields` is a list of names, a `Set`, a map that also renames, or `'*'`: [Say which fields a client may use](client-filters.md#say-which-fields-a-client-may-use) has every form, and `resolveField()` reads them all. This is the whole check of the names: a name that you copy into the condition yourself gets around it. The interface makes `fields` required, so every caller must say which fields are allowed.
+- **Take every field name from `resolveField(name, options.fields)`.** It returns the name for the condition, and it throws a `ConditionInputError` for a name that the list does not allow. `fields` is a list of names, a `Set`, a map that also renames, `'*'`, or a list that [`anyCase()`](client-filters.md#take-the-names-in-any-letter-case) marked: [Say which fields a client may use](client-filters.md#say-which-fields-a-client-may-use) has every form, and `resolveField()` reads them all. This is the whole check of the names: a name that you copy into the condition yourself gets around it. The interface makes `fields` required, so every caller must say which fields are allowed.
 - **Read every value with `resolveValue(name, value, options)`.** A client chooses the JSON type of its values, and a number for a column of text makes some databases convert the column: [Give a value its type](client-filters.md#give-a-value-its-type). The function gives a value the type that `options.types` names for its field. Where no type is named, it turns a number or a boolean into text. A value that you copy into the condition yourself keeps the type that the client chose, and your deserializer then ignores `types`, and nothing reports it. What to know about the function:
   - **The name is the one that the client sent,** the same that goes to `resolveField()`. The function finds the field of the condition, and its type, itself.
   - **It reads a list value by value,** and it throws a `ConditionInputError` for what is no single value: an object, a list inside a list, `NaN`. It refuses a text with the character NUL too. `null` and `undefined` come back as they are.
@@ -175,16 +175,46 @@ The input of a deserializer comes from a client. [Filters from a client](client-
   - **With the type `'bigint'` it gives a text of digits,** also for the number `15`, and it refuses a number beyond 2^53: that one must come as text.
   - **It does not know the operator.** The Kendo adapter refuses a text operator such as "contains" for a field with the type `'number'`, `'integer'`, `'bigint'`, `'boolean'` or `'date'`, and a boolean for "greater than". If your format has such operators, these two rules are yours to keep.
   - **A value from a query string is always text.** `?paid=true` gives the text `'true'`, which stays as it is without a type. Give such a field the type `'boolean'`.
+  - **It runs no function of `options.normalize`.** Such a function [brings a text into the form in which the column stores it](client-filters.md#bring-a-value-into-the-form-in-which-it-is-stored), and only an operator that compares with a whole value may run it. `resolveValue()` does not know the operator. It still reads the option, so a mistake in `normalize` throws a plain `Error` there. The end of this section shows how a deserializer runs the function itself.
 - **Let `ConditionBuilder.from()` check the result.** It refuses an operator that does not exist and a value that the operator does not take, and it writes `eq` as `$eq`. Build the items as plain objects, as the example does, and you need no checks of your own for operators and values.
 - **Throw `ConditionInputError` for input that is wrong, and nothing else.** Services answer this class with a 400. A mistake of the caller, such as a wrong option, is a plain `Error`.
 - **Escape text that becomes a pattern.** If your format has an operator such as "contains", build the pattern with `escapeLikeValue()`: `` `%${escapeLikeValue(text)}%` ``. Otherwise the user's `%` is a wildcard.
 - **Limit the size yourself.** `from()` refuses more than 50 levels of groups. It has no limit for the number of values. `maxDepth` and `maxValues` are options of the interface, but only the Kendo adapter reads them. If your format can nest or can carry long lists, count while you read, and throw a `ConditionInputError`.
 - **Return the builder.** The caller adds its own conditions with `where()`, and they narrow the result also when your condition is an `$or` group.
 
-Two limits of the example are worth knowing:
+Three limits of the example are worth knowing:
 
-- **`from()` names the field of the condition in its errors,** which is the name after the renaming. If the names behind your list must stay hidden, check the values before you rename. The Kendo adapter runs `validateCondition()` on a copy with the client's names first.
-- **A mistake in `fields` or in `types` shows only when a name or a value is resolved.** An empty filter passes with a wrong list.
+- **`from()` names the field of the condition in its errors,** which is the name after the renaming, and a place inside the condition, such as `condition.$and[0]`. If the names behind your list must stay hidden, check the values before you rename. The Kendo adapter checks every test with the client's names first, and its messages name the place in the filter.
+- **A mistake in `fields`, in `types` or in `normalize` shows only when a name or a value is resolved.** An empty filter passes with a wrong list.
+- **It ignores `options.normalize`.** A caller that passes the option gets the values as the client sent them, and nothing reports it.
+
+**To take `normalize`, run its function yourself.** Do it only for the operators of your format that mean "equal", "not equal" and "one of a list", and only for the value that `resolveValue()` returned:
+
+```typescript
+function toStoredForm(field: string, value: unknown, options: IDeserializationOptions): unknown {
+  if (Array.isArray(value)) {
+    return value.map((one) => toStoredForm(field, one, options))
+  }
+  const name = resolveField(field, options.fields)
+  const functions = options.normalize ?? {}
+  if (typeof value !== 'string' || !Object.hasOwn(functions, name)) {
+    return value
+  }
+  const stored: unknown = functions[name](value)
+  if (typeof stored !== 'string') {
+    throw new Error(`The function of 'normalize' for '${name}' must return a text`)
+  }
+  return stored
+}
+
+// With { fields: [{ Mail: 'email' }], normalize: { email: (text) => text.trim().toLowerCase() } }
+const value = toStoredForm('Mail', resolveValue('Mail', ' Ann@Example.com ', options), options)
+// 'ann@example.com'
+const list = toStoredForm('Mail', resolveValue('Mail', ['A@b.c', ' d@e.f'], options), options)
+// ['a@b.c', 'd@e.f']
+```
+
+A list is read value by value, as `resolveValue()` reads it. A list that stays as the client sent it finds too few rows, and nothing reports it. The key of `normalize` is the name in the condition, so the function looks it up under the name that `resolveField()` returns. `Object.hasOwn()` keeps a field named `constructor` from finding a function of every object. The check of the result is yours too: the service wrote the function, so a wrong result is a plain `Error`, and no 400.
 
 ## Put it into the registry
 

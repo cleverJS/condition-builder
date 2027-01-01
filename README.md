@@ -90,7 +90,7 @@ You need Node.js 22.17 or later. The package is in GitHub Packages, which asks f
    pnpm add @cleverjs/condition-builder
    ```
 
-Knex (3.0.1 or later), Kysely (0.28.18 or later in line 0.28, and 0.29.7 or later) and MikroORM (`@mikro-orm/core` 6.6.22 or later in line 6, 7.2.17 or later in line 7) are optional peer packages. Install only the one that you use. The MySQL driver `mysql2`, where a service has it, must be 3.26.7 or later. These are the versions in which the known faults are fixed, with two exceptions in line 6 of MikroORM: [Upgrading to 3.0](docs/upgrading-to-3.0.md#raise-what-the-library-needs) names them, and a step for MikroORM on MySQL. The adapter of a package that is missing throws when you create it. The type declarations name types of Knex and of MikroORM. Without one of the two, compile with `skipLibCheck: true`, as most projects do, or TypeScript reports the missing package.
+Knex (3.0.1 or later), Kysely (0.28.18 or later in line 0.28, and 0.29.7 or later) and MikroORM (`@mikro-orm/core` 6.6.22 or later in line 6, 7.2.17 or later in line 7) are optional peer packages. You need only the one that you use. From GitHub Packages, npm and pnpm install all three unless a setting stops them: see [An optional peer package arrives as a required one](docs/library-workarounds.md#an-optional-peer-package-arrives-as-a-required-one). The MySQL driver `mysql2`, where a service has it, must be 3.26.7 or later. It is no peer package, so no install reports an older one. These are the versions in which the known faults are fixed, with two exceptions in line 6 of MikroORM: [Upgrading to 3.0](docs/upgrading-to-3.0.md#raise-what-the-library-needs) names them, and a step for MikroORM on MySQL. The adapter of a package that is missing throws when you create it. The type declarations name types of Knex and of MikroORM. Without one of the two, compile with `skipLibCheck: true`, as most projects do, or TypeScript reports the missing package.
 
 The package is CommonJS. Named imports, as in the example, also work in a service that runs as ES modules.
 
@@ -103,7 +103,7 @@ The package is CommonJS. Named imports, as in the example, also work in a servic
 | [Apply a condition to a query](docs/adapters.md) | The adapters for Knex, Kysely and MikroORM, the dialect, column names, text search, the registry |
 | [The condition format](docs/condition-format.md) | The objects, what they mean, what the check refuses, storing conditions as JSON |
 | [Write an adapter of your own](docs/custom-adapters.md) | Another query library or another filter format, and the rules it must keep |
-| [Library workarounds](docs/library-workarounds.md) | What the library does because of Knex, Kysely, MikroORM and the databases, and what a service must do itself |
+| [Library workarounds](docs/library-workarounds.md) | What the library does because of Knex, Kysely, MikroORM, the databases and the registry, and what a service must do itself |
 
 **Upgrading?** [CHANGELOG.md](CHANGELOG.md) lists what changed in each version. From 2.x or 1.x, follow [Upgrading to 3.0](docs/upgrading-to-3.0.md).
 

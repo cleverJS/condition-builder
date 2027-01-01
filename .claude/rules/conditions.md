@@ -6,8 +6,7 @@ paths:
 
 # Conditions: the check, field names, errors, the builder
 
-What a condition is and means is written for users in `docs/condition-format.md`. That page is the contract. This file
-holds what a change of the code must keep.
+What a condition is and means is written for users in `docs/condition-format.md`. That page is the contract.
 
 ## One check, in three layers
 
@@ -52,14 +51,15 @@ holds what a change of the code must keep.
 - `fieldResolver()` serves `deserialize()`: a name that is not in `fields` throws. `resolveField()` is the same code for
   one name. Do not give `fields` a default, and do not add a way to pass names around it
   (`docs/adr/0004-deserialize-demands-the-list-of-fields.md`).
-- `fieldResolver()` reads the whole list before the first name, so that a mistake in the list shows on the first call.
+- The whole list is read before the first name, so that a mistake in it shows at once: by `fieldResolver()`, or by
+  `anyCase()`, which keeps lower-case keys. Look a name up through `keyOf()` of the list, also a key of `types`.
 
 ## Two kinds of error
 
 | What | Throws |
 |---|---|
 | reads data: `from()`, the constructor with a condition, `addCondition()`, `validateCondition()`, `validateConditionItem()`, `pruneEmptyGroups()`, `deserialize()`, `resolveField()`, `resolveValue()`, and the check of the condition in `serialize()` and in its applier | `ConditionInputError` |
-| is written in code: `create()`, `where()` in all forms, the methods of `where(field)`, `andGroup()`, `orGroup()`; a wrong option such as `fields`, `dialect` or a limit; what an adapter cannot write, and a dialect that is not the one of the query | plain `Error` |
+| is written in code: `create()`, `where()` in all forms, the methods of `where(field)`, `andGroup()`, `orGroup()`; a wrong option such as `fields`, `dialect` or a limit; a function of `normalize` that returns no text; what an adapter cannot write, and a dialect that is not the one of the query | plain `Error` |
 
 - Around the reading of a request, services answer `ConditionInputError` with a 400 and show its text to the client.
   So a call that is written in code must never throw it. `.where('tenantId').eq(undefined)` as a 400 would be a bug
@@ -67,8 +67,9 @@ holds what a change of the code must keep.
 - Every new `throw` goes into one of the two tables of `tests/condition-input-error.test.ts`.
 - **A message repeats a text that can come from a client only through `quote()`,** which cuts it after 1000
   characters. Repeated in full, a text of a megabyte fills the answer and the log.
-- The text names the place and the field: `condition.$and[0] (field 'age'): …`. For a client's filter it names the
-  field as the client sent it, never the name behind a map, and it never lists the allowed names.
+- The text names the place and the field: `condition.$and[0] (field 'age'): …`. For a client's filter it is the place
+  in the filter, with the field and the operator as the client sent them: `filters[0] (field 'age'): 'gt' …`. Give
+  the shared check an `IFilterPlace` for that. Never show the name behind a map, and never list the allowed names.
 - Do not turn one class into the other with `try`/`catch`. Pass the kind of error to the shared check.
 
 ## The builder

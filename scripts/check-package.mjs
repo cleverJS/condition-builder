@@ -20,7 +20,6 @@ const ADAPTERS = {
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 const { name: NAME, version, peerDependencies, peerDependenciesMeta } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
-/** Also a driver that no adapter loads, such as mysql2. */
 const PEERS = Object.keys(peerDependencies)
 
 /** The names that a TypeScript project sees as values, found through `exports.types` of the installed package. */

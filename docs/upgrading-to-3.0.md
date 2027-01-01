@@ -7,7 +7,7 @@ This page takes you through the upgrade in the order in which the faults show. I
 **Security: do not put this upgrade off.** Version 2.x leaves three things open, and 3.0 closes them:
 
 - **A client can filter by any column,** also by one that the response never shows. Every service that gives a client's filter to `deserialize()` without checking its field names first is affected. [Step 3](#give-deserialize-the-list-of-fields) closes it. Until the upgrade, compare every field name of the filter with a list before the call.
-- **On MySQL, a field name with a `?` is not safe** with the driver `mysql`, or `mysql2` before 3.17, through the Knex or Kysely adapter. Every service on 2.x that runs with one of these drivers, and in which a client may name a field, is affected. Version 3.0 refuses such a name, and it demands `mysql2` 3.26.7 or later. Until the upgrade, raise `mysql2`, or refuse a field name with a `?` before the library gets it. [Library workarounds](library-workarounds.md#names-that-a-library-reads-in-its-own-way) has the reason.
+- **On MySQL, a field name with a `?` is not safe** with the driver `mysql`, or `mysql2` before 3.17, through the Knex or Kysely adapter. Every service on 2.x that runs with one of these drivers, and in which a client may name a field, is affected. Version 3.0 refuses such a name, and a service with `mysql2` needs 3.26.7 or later. Until the upgrade, raise `mysql2`, or refuse a field name with a `?` before the library gets it. [Library workarounds](library-workarounds.md#names-that-a-library-reads-in-its-own-way) has the reason.
 - **A client chooses the type of a value.** On SQL Server, and on MySQL in an `update` and a `delete`, a number for a column of text makes the database convert the column, and its answer can then depend on rows that the caller may not see. Every service that gives a client's filter to `deserialize()` on one of these databases is affected. Version 3.0 closes it for every new filter without a change in your code. Conditions that 2.x stored need [step 7](#check-the-conditions-that-are-stored), and [step 4](#give-a-type-to-the-fields-that-need-one) says which filters select other rows because of it. Until the upgrade, check that the value of each filter has the type of its column before `deserialize()`.
 
 1. [Raise what the library needs](#raise-what-the-library-needs)
@@ -42,14 +42,18 @@ Two limits of this table:
 - **The mode `NO_BACKSLASH_ESCAPES` is cured for Knex and Kysely only.** MikroORM 6 and 7 do not support this mode. Do not give MikroORM a connection with it: see [Library workarounds](library-workarounds.md#the-mysql-mode-no_backslash_escapes-needs-a-driver-that-knows-it).
 - **Two advisories of `@mikro-orm/core` have no fixed version in line 6:** GHSA-jv98-hgvp-xwx7 and GHSA-93qp-gfm8-3hc7. A service that stays on 6.6.22 keeps them. Line 7 has the fixes.
 
-These are optional peer packages: the service installs them itself, and this library only names the versions that it accepts. So a range counts only for a package that the service has, and the library does not look at a version when it runs. A service that names a package below its range in its own `package.json` learns it at the install:
+Knex, Kysely and MikroORM are optional peer packages: this library only names the versions that it accepts, and it does not look at a version when it runs. A service that names one of them below its range in its own `package.json` learns it at the install:
 
 - **npm stops** with `ERESOLVE could not resolve`. It names the package, the version that it found and the range, as in `peerOptional kysely@"^0.28.18 || >=0.29.7"`.
 - **pnpm installs and warns:** `✕ unmet peer kysely@"^0.28.18 || >=0.29.7": found 0.28.17`.
 
 Raise the package then. The flags `--force` and `--legacy-peer-deps`, which npm offers in its message, would install the version with the faults.
 
-**A service with MikroORM on MySQL must override `mysql2`,** with npm and with pnpm. No released MikroORM brings a `mysql2` that 3.0 accepts: MikroORM 6.6.22 brings 3.20.0, and MikroORM 7.2.17 brings 3.25.0. This driver is no package of the service, so no install reports it, and MikroORM goes on with its own older one. Name the version yourself. Every version from 3.26.7 on fits. The library is tested with 3.27.0.
+**No install reports an older `mysql2`.** From 3.1.0 on the driver is no peer package, because no code of the library loads it: [ADR 0008](adr/0008-mysql2-is-no-peer-package.md). Version 3.0.0 named it as one. So look yourself: `npm ls mysql2`, or `pnpm why mysql2`, must show 3.26.7 or later.
+
+**From GitHub Packages, the query libraries that you do not use arrive too.** The registry does not pass the word "optional" on, so npm and pnpm install all three. [Library workarounds](library-workarounds.md#an-optional-peer-package-arrives-as-a-required-one) says how a service stops that.
+
+**A service with MikroORM on MySQL must override `mysql2`,** with npm and with pnpm. No released MikroORM brings a `mysql2` of 3.26.7 or later: MikroORM 6.6.22 brings 3.20.0, and MikroORM 7.2.17 brings 3.25.0. This driver is no package of the service, so no install reports it, and MikroORM goes on with its own older one. Name the version yourself. Every version from 3.26.7 on fits. The library is tested with 3.27.0.
 
 With npm, in `package.json`:
 
@@ -72,15 +76,7 @@ overrides:
 
 An older pnpm ignores the setting there, without a message, and keeps the old driver. It reads `"pnpm": { "overrides": { "mysql2": "3.27.0" } }` in the `package.json` of the root, which pnpm 11 no longer reads.
 
-With npm and MikroORM 6 the service does not even start without the override. In a service that has a lockfile, it stops right after the `npm install` of the library. After an install without a lockfile it still starts on the machine of the developer, but `npm ci` from the lockfile of that install, as a build server runs it, gives a service that stops when it connects:
-
-```text
-Knex: run
-$ npm install mysql2 --save
-Cannot find module 'mysql2'
-```
-
-The message advises `npm install mysql2 --save`. That was not tried here. The override was, with npm and with pnpm, for MikroORM 6 and 7.
+**A missing override stops nothing.** The service installs, starts and connects, through the older driver of MikroORM with its faults. This was run with npm, MikroORM 6.6.22 and version 3.1.0. Do not rely on `npm audit` here. With MikroORM 6 it names `mysql2`, but its advice, `npm audit fix --force`, installs MikroORM 7, whose driver is below 3.26.7 too. With MikroORM 7.2.17 it reported nothing. The override itself was tried with npm and with pnpm, for MikroORM 6 and 7.
 
 To see which `mysql2` is installed and which package brought it, run `npm ls mysql2`, or `pnpm why mysql2`, in a workspace with `-r`. After the override both show one version.
 
@@ -120,7 +116,7 @@ The Kysely and MikroORM adapters cannot notice a wrong name. Add [one test on th
 > Do not write `fields: '*'` in a function that all routes share. `'*'` allows any field. The code compiles, the tests stay green, and every route stays as open as it was in 2.x.
 
 - **The keys of a map are the names that the client sends.** With `{ EntryId: 'id' }` a client may send `EntryId`. In 2.x it could also send `id`, because unknown names passed through. Now `id` is refused, unless you list it: `['id', { EntryId: 'id' }]`.
-- **The names are compared exactly.** A client that sends `Status` for `status` gets an error now. In 2.x the name went to the database as it came.
+- **The names are compared exactly.** A client that sends `Status` for `status` gets an error now. In 2.x the name went to the database as it came. From 3.1.0 on, [`anyCase()`](client-filters.md#take-the-names-in-any-letter-case) marks a list whose names a client may write in any letter case.
 - **A condition of the server no longer belongs into the filter.** Some code puts an item of its own, such as the customer of the caller, into the client's filter before `deserialize()`. That field would now have to be in the list, where the client can use it too. Add the condition afterwards: `kendo.deserialize(filter, { fields }).where('tenantId').eq(tenantId)`.
 - **Check the field of a sort with the same list.** `resolveField(sort.field, fields)` is new for this. It returns the name for the query, or throws.
 
@@ -259,7 +255,7 @@ for (const { id, json } of await loadStoredConditions()) {
 
 - **There is a class for bad input.** What reads data throws `ConditionInputError`, which the package exports and which extends `Error`: `deserialize()`, `resolveField()`, `resolveValue()`, `from()`, `addCondition()`, `validateCondition()` and `serialize()`. What stands in your code throws a plain `Error`, as before: `create()`, `where()` and the methods of `where(field)`, and a missing `fields` or `dialect`. Code that tests `instanceof Error` goes on working.
 - **If the service answers every error of `deserialize()` with a 400,** change that. A forgotten `fields` would otherwise reach the user as "your request is wrong". [Answer a bad filter with a 400](client-filters.md#answer-a-bad-filter-with-a-400) shows the new form. Catch the class only around the reading of the request, because `serialize()` throws it too.
-- **Some messages changed.** The errors of the builder now name the field: `Value is required for operator $eq` became `condition (field 'id'): value is required for operator $eq`. `Unsupported Kendo operator: x` and `Unknown operator: x` now end with the field. `Unsupported operator: EQ` of an adapter became `condition (field 'a'): unknown operator 'EQ' (string)`. Search your code and your tests for these texts. A text of the client that a message repeats is cut after 1000 characters, and the message then gives its length.
+- **Some messages changed.** The errors of the builder now name the field: `Value is required for operator $eq` became `condition (field 'id'): value is required for operator $eq`. `Unsupported Kendo operator: x` and `Unknown operator: x` now end with the field. `Unsupported operator: EQ` of an adapter became `condition (field 'a'): unknown operator 'EQ' (string)`. Search your code and your tests for these texts. A text of the client that a message repeats is cut after 1000 characters, and the message then gives its length. From 3.1.0 on, a message of `deserialize()` that began with `condition` names the place in the filter instead: `filters[0] (field 'id'): value is required for operator 'eq'`. [Answer a bad filter with a 400](client-filters.md#answer-a-bad-filter-with-a-400) has the forms.
 - **The SQL text for SQL Server changed too.** The Knex and Kysely adapters now write `LIKE ? ESCAPE '\'` there, and the backslash is no longer among the values. The rows are the same. A test that compares the whole SQL text or the list of its values must change.
 
 ## Remove your own escaping of `[`
@@ -292,7 +288,7 @@ These filters were wrong in 2.x. After the upgrade they return other rows, or ro
 2. The service starts. A missing `dialect` in a place that the compiler does not see shows here.
 3. The [test with `A_B`](adapters.md#find-a-wrong-database-name-with-one-test) passes on the real database.
 4. A request with a filter on a field outside the list gets a 400, and a request with a listed field gets its rows. Try each route once with a filter: a mistake in `fields` or `types` shows only then.
-5. With MikroORM on MySQL: `npm ls mysql2`, or `pnpm why -r mysql2`, shows one version, 3.26.7 or later.
+5. With `mysql2`: `npm ls mysql2`, or `pnpm why -r mysql2`, shows one version, 3.26.7 or later. No install checks this for you.
 6. In a service that runs as ES modules, `import { ConditionBuilder } from '@cleverjs/condition-builder'` works. In 2.x it failed at start with `Named export 'ConditionBuilder' not found`, and services imported the default export in its place. That detour can go.
 
 ## Coming from 2.0.0 or 1.x
